@@ -95,11 +95,7 @@ a{color:var(--blue)}
 <div><label for="rTgt">Recharger jusqu'à (%)</label><input id="rTgt" type="number" min="30" max="100" inputmode="numeric"></div>
 </div>
 <p class="note" style="margin:4px 0 0">Exemple : 20 % et 80 %. L'app place une borne rapide juste avant que ta batterie passe sous 20 %, et compte une recharge jusqu'à 80 %. Tu arrives aussi à destination avec au moins ce seuil.</p>
-<details id="dLoad" style="margin-top:12px"><summary style="font-size:15px;min-height:44px;display:flex;align-items:center">À bord : <b id="lTot" style="margin-left:6px"></b></summary>
-<div id="lRows"></div>
-<button class="btn alt sm" id="bAddL" style="margin-top:8px">Ajouter une ligne</button>
-<p class="note" id="lNote"></p>
-</details>
+<p class="note" style="margin-top:12px">À bord : <b id="lTot2"></b>. Pour le modifier : onglet Réglages.</p>
 <label for="sVmax">Ma vitesse maxi sur autoroute et voie rapide</label>
 <select id="sVmax"><option value="130">130 km/h</option><option value="120">120 km/h</option><option value="110">110 km/h (conseillé)</option><option value="100">100 km/h</option><option value="90">90 km/h</option></select>
 <label class="chk"><input type="checkbox" id="cPause"> Recharger là où je peux faire une pause toilettes</label>
@@ -139,6 +135,11 @@ a{color:var(--blue)}
 </div>
 
 <div class="pane" id="p-reglages">
+<label>À bord (passagers, animaux, bagages) : <b id="lTot"></b></label>
+<p class="note">Une ligne par personne, animal ou bagage, avec son poids en kg. C'est gardé sur ce téléphone et compté dans la consommation.</p>
+<div id="lRows"></div>
+<button class="btn alt sm" id="bAddL" style="margin-top:8px">Ajouter une ligne</button>
+<p class="note" id="lNote"></p>
 <label for="rTyre">Mes pneus</label><select id="rTyre"><option value="ete">Pneus été, ou hiver sans le symbole 3PMSF</option><option value="3pmsf">4 pneus hiver ou 4 saisons avec le symbole 3PMSF</option></select>
 <label class="chk"><input type="checkbox" id="rSocks"> J'ai des chaussettes ou des chaînes dans le coffre</label>
 <label for="rTsize">Taille de mes pneus</label><input id="rTsize" autocomplete="off">
@@ -268,7 +269,7 @@ function drawLoads(){
  if(!Array.isArray(S.loads))S.loads=DEF.loads.map(r=>r.slice());
  $('lRows').innerHTML=S.loads.map((r,i)=>'<div class="row" style="margin-top:6px"><input data-ln="'+i+'" value="'+esc(r[0])+'" aria-label="Quoi"><input data-lk="'+i+'" type="number" inputmode="decimal" min="0" value="'+esc(r[1])+'" style="max-width:90px" aria-label="kg"><button class="btn alt sm" data-ld="'+i+'" style="flex:none">Retirer</button></div>').join('');
  const t=onboard(),tot=G1+t;
- $('lTot').textContent=Math.round(t)+' kg';
+ $('lTot').textContent=Math.round(t)+' kg';$('lTot2').textContent=Math.round(t)+' kg';
  $('lNote').textContent='Voiture chargée : '+Math.round(tot)+' kg, soit '+(tot-G>=0?'+':'')+Math.round(tot-G)+' kg par rapport à la masse de la carte grise (case G, conducteur de 75 kg compris). '+(tot>PTAC?'Attention : tu dépasses le poids total autorisé de '+PTAC+' kg (case F.2).':'Il te reste '+Math.round(PTAC-tot)+' kg avant le poids total autorisé de '+PTAC+' kg (case F.2).');
  $('lRows').querySelectorAll('[data-ln]').forEach(x=>x.addEventListener('change',()=>{S.loads[+x.dataset.ln][0]=x.value;save()}));
  $('lRows').querySelectorAll('[data-lk]').forEach(x=>x.addEventListener('change',()=>{S.loads[+x.dataset.lk][1]=Math.max(0,+x.value||0);save();drawLoads();table()}));
