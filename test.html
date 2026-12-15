@@ -74,6 +74,7 @@ a{color:var(--blue)}
 <nav>
 <button data-t="trajet" class="on">Trajet</button>
 <button data-t="bornes">Bornes</button>
+<button data-t="applis">Applis</button>
 <button data-t="conso">Conso</button>
 <button data-t="reglages">Réglages</button>
 </nav>
@@ -119,6 +120,7 @@ a{color:var(--blue)}
 <div id="lst"></div>
 </div>
 
+<div class="pane" id="p-applis"><div id="appsBox"><p class="note">Calcule d'abord un trajet : la liste des applis à installer apparaîtra ici.</p></div></div>
 <div class="pane" id="p-conso">
 <p class="note" style="margin-top:0">Estimation de consommation (kWh/100 km) et d'autonomie de ta e-208, selon la température extérieure, avec tes réglages de chauffage et clim.</p>
 <div class="row">
@@ -330,7 +332,7 @@ async function fetchRows(b,extra,maxPages){
  if(colsOk)p.set('columns',COLS.join(','));
  let url=TAB+'?'+p,rows=[],n=0;
  while(url&&n<(maxPages||6)){
-  let r=await fetch(url);
+  let r=null;for(let t=0;t<4;t++){r=await fetch(url);if(r.status!==503&&r.status!==429&&r.status!==502)break;await new Promise(z=>setTimeout(z,800*2**t))}
   if(!r.ok&&colsOk&&n===0){colsOk=false;p.delete('columns');url=TAB+'?'+p;r=await fetch(url)}
   if(!r.ok)throw new Error('API bornes indisponible ('+r.status+')');
   const j=await r.json();rows.push(...(j.data||[]));url=j.links&&j.links.next;n++;
@@ -368,7 +370,22 @@ function dynTxt(s){
  if(dead(s))return 'hors service (relevé '+age+')';
  return (d.ok>0?'en service':'état non précisé')+', '+d.free+' point'+(d.free>1?'s':'')+' libre'+(d.free>1?'s':'')+' sur '+d.n+' (relevé '+age+')';
 }
-const APPS=[['ionity','IONITY'],['tesla','Tesla'],['fastned','Fastned'],['electra','Electra'],['totalenergies','TotalEnergies'],['total ','TotalEnergies'],['izivia','Izivia'],['allego','Allego'],['power dot','Power Dot'],['powerdot','Power Dot'],['zunder','Zunder'],['atlante','Atlante'],['freshmile','Freshmile'],['leclerc','E.Leclerc'],['lidl','Lidl Plus'],['vianeo','Engie Vianeo'],['bump','Bump'],['electric 55','E55C'],['reveo','Révéo'],['révéo','Révéo'],['ekoya','Ekoya'],['shell','Shell Recharge'],['bp pulse','bp pulse'],['carrefour','Carrefour'],['auchan','Auchan']];
+const APPS=[['evzen','EVzen'],['plug inn','Plug Inn'],['driveco','Driveco'],['eborn','eborn'],['e-born','eborn'],['ionity','IONITY'],['tesla','Tesla'],['fastned','Fastned'],['electra','Electra'],['totalenergies','TotalEnergies'],['total ','TotalEnergies'],['izivia','Izivia'],['allego','Allego'],['power dot','Power Dot'],['powerdot','Power Dot'],['zunder','Zunder'],['atlante','Atlante'],['freshmile','Freshmile'],['leclerc','E.Leclerc'],['lidl','Lidl Plus'],['vianeo','Engie Vianeo'],['bump','Bump'],['electric 55','E55C'],['reveo','Révéo'],['révéo','Révéo'],['ekoya','Ekoya'],['shell','Shell Recharge'],['bp pulse','bp pulse'],['carrefour','Carrefour'],['auchan','Auchan']];
+function drawApps(){
+ const box=$('appsBox');if(!box)return;
+ if(!ctx||!ctx.stops||!ctx.stops.length){box.innerHTML='<p class="note">Calcule d\'abord un trajet : la liste des applis à installer apparaîtra ici.</p>';return}
+ const have=new Set(S.haveApps||[]),m=new Map();
+ const add=(st,role)=>{if(!st)return;const a=appOf(st)||('Appli '+(st.op||st.ens||'de l\'opérateur'));let e=m.get(a);if(!e){e={a,known:!!appOf(st),uses:[]};m.set(a,e)}e.uses.push({role,name:st.name,cb:st.cb})};
+ ctx.stops.forEach((x,i)=>{add(x.st,'Borne '+(i+1));if(x.bNear)add(x.bNear.st,'Plan B (panne) de la borne '+(i+1));if(x.bEarly)add(x.bEarly.st,'Plan B (plus tôt) de la borne '+(i+1))});
+ const l=[...m.values()].sort((x,y)=>(have.has(x.a)?1:0)-(have.has(y.a)?1:0)||(y.uses.some(u=>u.role.startsWith('Borne'))?1:0)-(x.uses.some(u=>u.role.startsWith('Borne'))?1:0));
+ const miss=l.filter(e=>!have.has(e.a)&&e.uses.some(u=>u.role.startsWith('Borne'))).length;
+ box.innerHTML='<p class="note">Les applis des bornes de ton trajet, puis celles des plans B. Coche celles que tu as déjà : c\'est gardé sur ce téléphone. '+(miss?'<b>'+miss+' appli'+(miss>1?'s':'')+' à installer pour tes arrêts prévus.</b>':'<b>Tu as toutes les applis de tes arrêts prévus.</b>')+'</p>'+
+  l.map(e=>'<div class="card" style="margin-top:8px'+(have.has(e.a)?';opacity:.6':'')+'"><label class="chk" style="margin:0"><input type="checkbox" data-app="'+esc(e.a)+'"'+(have.has(e.a)?' checked':'')+'> <b>'+esc(e.a)+'</b>'+(have.has(e.a)?' (déjà installée)':'')+'</label>'+
+   (e.known?'':'<p class="note" style="margin:4px 0 0">Appli déduite du nom de l\'opérateur, à confirmer sur la borne. Une carte ou appli multi-réseaux peut aussi marcher.</p>')+
+   e.uses.map(u=>'<p class="note" style="margin:4px 0 0">'+esc(u.role)+' : '+esc(u.name)+(u.cb?' · carte bancaire acceptée sur place (selon la base IRVE)':'')+'</p>').join('')+'</div>').join('')+
+  '<p class="note" style="margin-top:10px">Avant de partir : crée ton compte dans chaque appli et enregistre ta carte bancaire. Pour Tesla, il faut l\'appli Tesla avec un compte et un moyen de paiement.</p>';
+ box.querySelectorAll('[data-app]').forEach(x=>x.addEventListener('change',()=>{const h=new Set(S.haveApps||[]);x.checked?h.add(x.dataset.app):h.delete(x.dataset.app);S.haveApps=[...h];save();drawApps()}));
+}
 function appOf(s){const t=((s.ens||'')+' '+(s.op||'')+' ').toLowerCase();const a=APPS.find(x=>t.includes(x[0]));return a?a[1]:null}
 function kind(s){return s.ccs&&s.p>=50?'#e3540b':s.ccs?'#d99a00':s.t2?'#1a5fb4':'#7a828c'}
 function popup(s){
@@ -573,14 +590,14 @@ function bboxOf(P,a,b,pad){let s=90,n=-90,w=180,e=-180;for(let i=a;i<=b;i++){con
 // toutes les bornes rapides CCS à moins de 6 km du trajet, chargées une fois en parallèle
 async function corridor(P){
  const ch=[];let a=0;while(a<P.length-1){let b=a;while(b<P.length-1&&P[b].d-P[a].d<25)b++;ch.push([a,b]);a=b}
- const rows=[],seen=new Set();let done=0;
- await pool(ch,6,async([a,b])=>{let r=[];try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true',puissance_nominale__greater:'39',page_size:'200'},4)}catch(e){try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true',puissance_nominale__greater:'39',page_size:'200'},4)}catch(e2){}}
+ const rows=[],seen=new Set();let done=0;const fail=[];
+ await pool(ch,4,async([a,b])=>{let r=[];try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true',puissance_nominale__greater:'39',page_size:'200'},4)}catch(e){fail.push([a,b])}
   for(const x of r){const k=(x.id_pdc_itinerance||'')+'|'+(x.id_station_itinerance||x.nom_station)+'|'+x.consolidated_latitude;if(!seen.has(k)){seen.add(k);rows.push(x)}}
   busy('Bornes le long du trajet : '+(++done)+' zones sur '+ch.length+'…')});
  const samp=[];let last=-9;for(let i=0;i<P.length;i++)if(P[i].d-last>=0.5||i===P.length-1){samp.push(i);last=P[i].d}
  const out=[];
  for(const s of group(rows)){if(!s.ccs||s.p<40||!usable(s))continue;let best=1e9,bi=-1;for(const i of samp){const dd=hav([P[i].lat,P[i].lon],[s.lat,s.lon]);if(dd<best){best=dd;bi=i}}if(best<=6){s.idx=bi;s.off=best;out.push(s)}}
- return out;
+ out.fail=fail;return out;
 }
 // état en direct de toutes ces bornes, par paquets de 40 points de charge
 async function statusAll(list){
@@ -601,7 +618,7 @@ async function awaitAm(list,ms){
  await Promise.race([Promise.all(list.map(s=>s.amP||amenities([s]))),new Promise(z=>setTimeout(z,ms))]);
 }
 async function stationsNear(P,a,b,maxKm){
- if(ctx&&ctx.corr&&P===ctx.P0)return ctx.corr.filter(s=>s.idx>=a&&s.idx<=b&&s.off<=maxKm&&!ctx.excl.has(s.id)&&!rej.has(s.id));
+ if(ctx&&ctx.corr&&P===ctx.P0&&!ctx.corr.fail.some(([x,y])=>x<=b&&y>=a))return ctx.corr.filter(s=>s.idx>=a&&s.idx<=b&&s.off<=maxKm&&!ctx.excl.has(s.id)&&!rej.has(s.id));
  const samp=[];let last=-9;for(let i=a;i<=b;i++)if(P[i].d-last>=0.5||i===b){samp.push(i);last=P[i].d}
  const rows=await fetchRows(bboxOf(P,a,b,0.03),{prise_type_combo_ccs__exact:'true'},6);
  const out=[];
@@ -695,7 +712,7 @@ async function replan(keep){
    all.slice(1).forEach((p,k)=>{if(bad>=0)return;const i=le[k];soc-=PF[i].e-PF[prev].e;prev=i;
     if(soc<res-cap*0.005&&!(p.stop&&p.stop.arrOv!=null)){bad=p.stop?ctx.stops.indexOf(p.stop):Math.max(0,ctx.stops.length-1);def=res-soc}
     if(p.stop)soc=cap*p.stop.to/100});
-   if(bad>=0&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
+   if(bad>=0&&ctx.stops.length&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
   ctx.mtn=null;lastPts=all;show(trip,PF,all);
   // loi Montagne calculée après l'affichage, puis ajoutée
   {const my=ctx;montagne(PF).then(m=>{if(ctx===my&&lastPts===all){ctx.mtn=m;show(trip,PF,all)}}).catch(()=>{})}
@@ -777,6 +794,7 @@ function show(trip,P,all){
  $('bGpx').addEventListener('click',()=>gpx(P,all));
  const R=$('res'),clamp=v=>Math.max(0,Math.min(100,Math.round(+v)));
  R.querySelectorAll('[data-arr]').forEach(x=>x.addEventListener('change',()=>{const k=+x.dataset.arr;ctx.stops[k].arrOv=x.value===''?null:clamp(x.value);busy('Recalcul…');replan(k+1)}));
+ drawApps();
  R.querySelectorAll('[data-to]').forEach(x=>x.addEventListener('change',()=>{const k=+x.dataset.to;ctx.stops[k].to=clamp(x.value)||S.tgt;busy('Recalcul…');replan(k+1)}));
  R.querySelectorAll('[data-see]').forEach(b=>b.addEventListener('click',()=>{const mk=ctx.bm&&ctx.bm.get(b.dataset.see);if(mk){map.setView(mk.getLatLng(),14);mk.openPopup();$('sheet').classList.add('min')}}));
  R.querySelectorAll('[data-use]').forEach(b=>b.addEventListener('click',()=>{const[k0,t]=b.dataset.use.split(':'),k=+k0,s=ctx.stops[k],bk=t==='e'?s.bEarly:s.bNear;if(!bk)return;
