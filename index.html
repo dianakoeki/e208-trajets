@@ -356,12 +356,12 @@ function group(rows){
  return [...m.values()].filter(s=>s.t2||s.ccs||s.ef);
 }
 const DYN='https://tabular-api.data.gouv.fr/api/resources/89185b1f-f958-4c5b-9282-399a66ecee97/data/';
-async function status(s){
- if(s.dyn!==undefined)return;s.dyn=null;
+async function status(s,fresh){
+ if(s.dyn!==undefined&&!fresh)return;if(!fresh)s.dyn=null;
  const ids=(s.pdc||[]).filter(Boolean).slice(0,30);if(!ids.length)return;
- try{const r=await fetch(DYN+'?page_size=50&id_pdc_itinerance__in='+encodeURIComponent(ids.join(',')));if(!r.ok)return;const j=await r.json();const d=j.data||[];if(!d.length)return;
+ try{const r=await fetch(DYN+'?page_size=50&id_pdc_itinerance__in='+encodeURIComponent(ids.join(',')),fresh?{cache:'no-store'}:{});if(!r.ok)return;const j=await r.json();const d=j.data||[];if(!d.length){if(fresh)s.dyn=null;return !!fresh}
   let ok=0,hs=0,free=0,last=0;for(const x of d){if(x.etat_pdc==='en_service')ok++;if(x.etat_pdc==='hors_service')hs++;if(x.occupation_pdc==='libre')free++;const t=Date.parse(String(x.horodatage||'').replace(' ','T'));if(t>last)last=t}
-  s.dyn={n:d.length,ok,hs,free,last};
+  s.dyn={n:d.length,ok,hs,free,last};return true;
  }catch(e){}
 }
 const live=s=>!!(s.dyn&&s.dyn.ok>0&&Date.now()-s.dyn.last<7*864e5);
@@ -748,8 +748,8 @@ $('bGo').addEventListener('click',async()=>{
 const pct=(x,cap)=>Math.round(x/cap*100);
 function planB(stop,k,soc,cap){
  let h='';
- if(stop.bEarly){const b=stop.bEarly.st;h+='<div class="note" style="margin:6px 0 0"><b>Plan B si tu consommes plus que prévu</b> : '+esc(b.name)+' ('+esc(b.ens||b.op||'')+', '+Math.round(b.p)+' kW), '+Math.round(ctx.P0[stop.st.idx].d-ctx.P0[b.idx].d)+' km avant, arrivée estimée '+pct(stop.bEarly.arr,cap)+' %. '+esc(dynTxt(b))+'.</div><div class="row" style="margin-top:4px"><button class="btn alt sm" data-see="'+esc(b.id)+'">Voir</button><button class="btn alt sm" data-use="'+k+':e">Utiliser</button></div>'}
- if(stop.bNear){const b=stop.bNear.st;h+='<div class="note" style="margin:6px 0 0"><b>Plan B si cette borne est en panne</b> : '+esc(b.name)+' ('+esc(b.ens||b.op||'')+', '+Math.round(b.p)+' kW'+(stop.bNear.slow?', recharge lente en dépannage':'')+'), à '+stop.bNear.dist.toFixed(1)+' km à vol d\'oiseau. '+esc(dynTxt(b))+'.</div><div class="row" style="margin-top:4px"><button class="btn alt sm" data-see="'+esc(b.id)+'">Voir</button><button class="btn alt sm" data-use="'+k+':n">Utiliser</button></div>'}
+ if(stop.bEarly){const b=stop.bEarly.st;h+='<div class="note" style="margin:6px 0 0"><b>Plan B si tu consommes plus que prévu</b> : '+esc(b.name)+' ('+esc(b.ens||b.op||'')+', '+Math.round(b.p)+' kW), '+Math.round(ctx.P0[stop.st.idx].d-ctx.P0[b.idx].d)+' km avant, arrivée estimée '+pct(stop.bEarly.arr,cap)+' %. <span data-dynid="'+esc(b.id)+'">'+esc(dynTxt(b))+'</span>.</div><div class="row" style="margin-top:4px"><button class="btn alt sm" data-see="'+esc(b.id)+'">Voir</button><button class="btn alt sm" data-use="'+k+':e">Utiliser</button></div>'}
+ if(stop.bNear){const b=stop.bNear.st;h+='<div class="note" style="margin:6px 0 0"><b>Plan B si cette borne est en panne</b> : '+esc(b.name)+' ('+esc(b.ens||b.op||'')+', '+Math.round(b.p)+' kW'+(stop.bNear.slow?', recharge lente en dépannage':'')+'), à '+stop.bNear.dist.toFixed(1)+' km à vol d\'oiseau. <span data-dynid="'+esc(b.id)+'">'+esc(dynTxt(b))+'</span>.</div><div class="row" style="margin-top:4px"><button class="btn alt sm" data-see="'+esc(b.id)+'">Voir</button><button class="btn alt sm" data-use="'+k+':n">Utiliser</button></div>'}
  return h||'<p class="note" style="margin:6px 0 0">Pas de borne de secours trouvée à proximité.</p>';
 }
 function show(trip,P,all){
@@ -784,7 +784,7 @@ function show(trip,P,all){
  h1+='<div class="card">'+steps.map((s,i)=>{
   if(!s.stop)return '<div class="step"><i>'+(i+1)+'</i><div style="flex:1"><b>'+esc(s.n)+'</b><div class="note" style="margin:0">Batterie : '+pct(s.soc,cap)+' %</div></div></div>';
   const k=n++,st=s.stop.st;
-  return '<div class="step"><i class="c">'+(i+1)+'</i><div style="flex:1"><b>'+esc(st.name)+'</b><div class="note" style="margin:0">'+esc(st.ens||st.op||'')+' · '+Math.round(st.p)+' kW · à '+st.off.toFixed(1)+' km du trajet · arrivée estimée '+pct(s.soc,cap)+' %</div><div class="note" style="margin:2px 0 0;color:'+(live(st)?'#1d7a46':'#5b6470')+'">État en direct : '+esc(dynTxt(st))+'</div>'+(()=>{const pi=pauseInfo(st,s.stop.when);return '<div class="note" style="margin:2px 0 0;color:'+(pi.score>=2?'#1d7a46':'#b42318')+'">Arrivée vers '+hhmm(s.stop.when)+'. Pause : '+esc(pi.txt)+'</div>'})()+
+  return '<div class="step"><i class="c">'+(i+1)+'</i><div style="flex:1"><b>'+esc(st.name)+'</b><div class="note" style="margin:0">'+esc(st.ens||st.op||'')+' · '+Math.round(st.p)+' kW · à '+st.off.toFixed(1)+' km du trajet · arrivée estimée '+pct(s.soc,cap)+' %</div><div class="note" style="margin:2px 0 0;color:'+(live(st)?'#1d7a46':'#5b6470')+'" data-dynmain="'+esc(st.id)+'">État en direct : <span data-dynid="'+esc(st.id)+'">'+esc(dynTxt(st))+'</span> <button class="btn alt sm" data-refresh="'+k+'" style="margin-left:4px;padding:4px 10px;min-height:32px">Actualiser</button></div>'+(()=>{const pi=pauseInfo(st,s.stop.when);return '<div class="note" style="margin:2px 0 0;color:'+(pi.score>=2?'#1d7a46':'#b42318')+'">Arrivée vers '+hhmm(s.stop.when)+'. Pause : '+esc(pi.txt)+'</div>'})()+
    '<div class="row" style="margin-top:6px"><div><label style="margin:0 0 2px">Il me restera (%)</label><input type="number" inputmode="numeric" data-arr="'+k+'" value="'+(s.stop.arrOv!=null?s.stop.arrOv:pct(s.soc,cap))+'"></div><div><label style="margin:0 0 2px">Recharger jusqu\'à (%)</label><input type="number" inputmode="numeric" data-to="'+k+'" value="'+s.stop.to+'"></div></div>'+
    (pct(s.soc,cap)<S.res?'<p class="warn" style="margin:4px 0 0">Arrivée sous ton seuil de '+S.res+' %.</p>':'')+'<div class="note" style="margin:4px 0 0">Charge : '+s.stop.mins+' min environ.</div>'+
    planB(s.stop,k,s.soc,cap)+'<div class="row" style="margin-top:6px"><button class="btn alt sm" data-alt="'+k+'">Autre borne</button><button class="btn alt sm" data-rm="'+k+'">Retirer cette borne</button></div><div data-alts="'+k+'" hidden></div></div></div>';
@@ -798,6 +798,16 @@ function show(trip,P,all){
  const R=$('res'),clamp=v=>Math.max(0,Math.min(100,Math.round(+v)));
  R.querySelectorAll('[data-arr]').forEach(x=>x.addEventListener('change',()=>{const k=+x.dataset.arr;ctx.stops[k].arrOv=x.value===''?null:clamp(x.value);busy('Recalcul…');replan(k+1)}));
  drawApps();
+ R.querySelectorAll('[data-refresh]').forEach(x=>x.addEventListener('click',async()=>{
+  const stop=ctx.stops[+x.dataset.refresh];if(!stop)return;const l=[stop.st,stop.bNear&&stop.bNear.st,stop.bEarly&&stop.bEarly.st].filter(Boolean);
+  x.disabled=true;x.textContent='…';
+  const okk=await Promise.all(l.map(b=>status(b,true)));
+  const now=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+  l.forEach((b,n)=>R.querySelectorAll('[data-dynid]').forEach(e=>{if(e.dataset.dynid===b.id)e.textContent=dynTxt(b)+(okk[n]?' (vérifié à '+now+')':' (actualisation impossible, réessaie)')}));
+  R.querySelectorAll('[data-dynmain]').forEach(e=>{if(e.dataset.dynmain===stop.st.id)e.style.color=dead(stop.st)?'#b42318':live(stop.st)?'#1d7a46':'#5b6470'});
+  if(dead(stop.st)){const w=document.createElement('p');w.className='warn';w.textContent='Cette borne est maintenant hors service : prends le plan B, ou touche « Autre borne ».';x.closest('.step').querySelector('div').appendChild(w)}
+  x.disabled=false;x.textContent='Actualiser';
+ }));
  R.querySelectorAll('[data-to]').forEach(x=>x.addEventListener('change',()=>{const k=+x.dataset.to;ctx.stops[k].to=clamp(x.value)||S.tgt;busy('Recalcul…');replan(k+1)}));
  R.querySelectorAll('[data-see]').forEach(b=>b.addEventListener('click',()=>{const mk=ctx.bm&&ctx.bm.get(b.dataset.see);if(mk){map.setView(mk.getLatLng(),14);mk.openPopup();$('sheet').classList.add('min')}}));
  R.querySelectorAll('[data-use]').forEach(b=>b.addEventListener('click',()=>{const[k0,t]=b.dataset.use.split(':'),k=+k0,s=ctx.stops[k],bk=t==='e'?s.bEarly:s.bNear;if(!bk)return;
