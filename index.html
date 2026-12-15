@@ -100,6 +100,7 @@ a{color:var(--blue)}
 <label for="sVmax">Ma vitesse maxi sur autoroute et voie rapide</label>
 <select id="sVmax"><option value="130">130 km/h</option><option value="120">120 km/h</option><option value="110">110 km/h (conseillé)</option><option value="100">100 km/h</option><option value="90">90 km/h</option></select>
 <label class="chk"><input type="checkbox" id="cPause"> Recharger là où je peux faire une pause toilettes</label>
+<label class="chk"><input type="checkbox" id="cFood"> Privilégier les restaurants, fast-foods et centres commerciaux</label>
 <label class="chk"><input type="checkbox" id="cToll"> Sans péage</label>
 <label class="chk"><input type="checkbox" id="cHw"> Éviter aussi les autoroutes</label>
 <button class="btn full" id="bGo">Calculer l'itinéraire</button>
@@ -172,14 +173,16 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const yes=v=>v===true||v==='True'||v==='true'||v===1||v==='1';
 
 /* Réglages mémorisés */
-const DEF={pause:true,tyre:'ete',socks:false,tsize:'195/55 R16',loads:[['Conducteur',75],['Câble de recharge',3]],elev:true,vmax:110,soc:90,res:20,tgt:80,soh:92,hp:'?',hvac:'auto',toll:true,hw:false};
+const DEF={pause:true,food:true,tyre:'ete',socks:false,tsize:'195/55 R16',loads:[['Conducteur',75],['Câble de recharge',3]],elev:true,vmax:110,soc:90,res:20,tgt:80,soh:92,hp:'?',hvac:'auto',toll:true,hw:false};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('e208')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('e208',JSON.stringify(S))}catch(e){}};
 $('iSoc').value=S.soc;$('rRes').value=S.res;$('rTgt').value=S.tgt;$('rSoh').value=S.soh;$('rHp').value=S.hp;$('rHv').value=S.hvac;$('cToll').checked=S.toll;$('cHw').checked=S.hw;$('sVmax').value=String(S.vmax);$('rElev').checked=S.elev;
 $('cHp2').value=S.hp==='1'?'1':'0';$('cHv2').value=S.hvac;
 const bind=(id,k,num)=>$(id).addEventListener('change',e=>{S[k]=e.target.type==='checkbox'?e.target.checked:(num?+e.target.value:e.target.value);save();if(k==='hp'||k==='hvac'){$('cHp2').value=S.hp==='1'?'1':'0';$('cHv2').value=S.hvac;table()}});
-bind('iSoc','soc',1);bind('rRes','res',1);bind('rTgt','tgt',1);bind('rSoh','soh',1);bind('rHp','hp');bind('rHv','hvac');bind('cToll','toll');$('iWhen').addEventListener('change',e=>{S.when=e.target.value;save()});if(S.when&&Date.parse(S.when)>Date.now())$('iWhen').value=S.when;bind('cPause','pause');$('cPause').checked=S.pause;bind('cHw','hw');bind('sVmax','vmax',1);bind('rElev','elev');bind('rTyre','tyre');bind('rSocks','socks');bind('rTsize','tsize');$('rTyre').value=S.tyre;$('rSocks').checked=S.socks;$('rTsize').value=S.tsize;
+bind('iSoc','soc',1);bind('rRes','res',1);bind('rTgt','tgt',1);bind('rSoh','soh',1);bind('rHp','hp');bind('rHv','hvac');bind('cToll','toll');$('iWhen').addEventListener('change',e=>{S.when=e.target.value;save()});if(S.when&&Date.parse(S.when)>Date.now())$('iWhen').value=S.when;bind('cPause','pause');$('cPause').checked=S.pause;bind('cFood','food');$('cFood').checked=S.food;
+$('cFood').addEventListener('change',e=>{if(e.target.checked&&!S.pause){S.pause=true;$('cPause').checked=true;save()}});
+$('cPause').addEventListener('change',e=>{if(!e.target.checked&&S.food){S.food=false;$('cFood').checked=false;save()}});bind('cHw','hw');bind('sVmax','vmax',1);bind('rElev','elev');bind('rTyre','tyre');bind('rSocks','socks');bind('rTsize','tsize');$('rTyre').value=S.tyre;$('rSocks').checked=S.socks;$('rTsize').value=S.tsize;
 
 /* Interface */
 const busy=t=>{const b=$('busy');b.textContent=t||'';b.style.display=t?'block':'none'};
@@ -544,16 +547,16 @@ function guessPause(s,when){
   [/\baire\b|relais|station[- ]service|totalenergies|\besso\b|\bshell\b|\bavia\b|\bbp\b|\belan\b|dyneff/,'une aire ou une station-service',2],
   [/h[oô]tel|\bibis\b|campanile|kyriad|b&b|premi[eè]re classe|novotel|mercure/,'un hôtel',1],
   [/carrefour|leclerc|intermarch|super u|hyper u|syst[eè]me u|auchan|\blidl\b|\baldi\b|casino|g[eé]ant|centre commercial|\bcc\b|retail park|\bcora\b|ikea|decathlon|leroy|castorama|weldom|\bbut\b|conforama|mobalpa/,'un magasin',sun?0:2]];
- for(const[re,k,sc] of R)if(re.test(t))return{score:sc,guess:true,txt:'probablement '+k+' d\'après le nom de la borne'+(sc===0?', mais sans doute fermé le dimanche':'')+' (vérification OpenStreetMap en cours)'};
+ for(const[re,k,sc] of R)if(re.test(t))return{pref:(k==='un restaurant'||k==='un magasin')&&sc>0,score:sc,guess:true,txt:'probablement '+k+' d\'après le nom de la borne'+(sc===0?', mais sans doute fermé le dimanche':'')+' (vérification OpenStreetMap en cours)'};
  return{score:-1,guess:true,txt:'non vérifiée (vérification OpenStreetMap en cours)'};
 }
 function pauseInfo(s,when){
  if(!s||s.amen===undefined||s.amen===null)return guessPause(s,when);
  if(!s.amen.length)return{score:0,txt:'aucune toilette, aire ni commerce repéré à moins de 250 m'};
  const l=s.amen.map(a=>{const[k,w]=amKind(a.t);const o=a.t.opening_hours?ohOpen(a.t.opening_hours,when):(a.t.amenity==='toilets'||a.t.highway==='services'?true:null);
-  const sc=o===false?0:o===true?w:Math.max(1,w-1);const nm=a.t.name||a.t.brand||'';return{sc,o,d:a.d,txt:(nm?nm+' ('+k.toLowerCase()+')':k)+' à '+a.d+' m'+(o===true?', ouvert à ton passage':o===false?', fermé à ton passage':', horaires inconnus')}});
- l.sort((a,b)=>b.sc-a.sc||a.d-b.d);
- return{score:l[0].sc,txt:l[0].txt+(l.length>1&&l[1].sc>=2?' ; aussi '+l[1].txt:'')};
+  const sc=o===false?0:o===true?w:Math.max(1,w-1);const nm=a.t.name||a.t.brand||'';const pf=/^(fast_food|restaurant|cafe)$/.test(a.t.amenity||'')||/^(mall|supermarket)$/.test(a.t.shop||'');return{sc,o,d:a.d,pf:pf&&o!==false&&sc>=1,txt:(nm?nm+' ('+k.toLowerCase()+')':k)+' à '+a.d+' m'+(o===true?', ouvert à ton passage':o===false?', fermé à ton passage':', horaires inconnus')}});
+ l.sort((a,b)=>(S.food?(b.pf?1:0)-(a.pf?1:0):0)||b.sc-a.sc||a.d-b.d);
+ return{pref:l.some(x=>x.pf),score:Math.max(...l.map(x=>x.sc)),txt:l[0].txt+(l.length>1&&l[1].sc>=2?' ; aussi '+l[1].txt:'')};
 }
 const depMs=()=>ctx&&ctx.tr?ctx.tr.dep:($('iWhen').value?Date.parse($('iWhen').value):Date.now());
 const hhmm=t=>new Date(t).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
@@ -662,7 +665,7 @@ async function plan(P,fixed){
   busy('État en direct des bornes…');let cands=[pk.best,...pk.alts].slice(0,S.pause?8:6);await Promise.all(cands.map(status));
   cands=cands.filter(c=>!dead(c));
   if(S.pause){busy('Toilettes et commerces autour des bornes…');await awaitAm(cands,1000);cands.forEach(c=>c.pi=pauseInfo(c,t0+P[c.idx].t*1000+cum*60000))}
-  const pr=c=>!S.pause||!c.pi?0:c.pi.score>=3?2:c.pi.score>=2?1:0;
+  const pr=c=>!S.pause||!c.pi?0:(S.food&&c.pi.pref&&c.pi.score>=2)?3:c.pi.score>=3?2:c.pi.score>=2?1:0;
   cands.sort((a,b)=>pr(b)-pr(a)||(live(b)?1:0)-(live(a)?1:0));
   for(const c of cands){
    busy('Vérification : '+(c.name||'borne').slice(0,30)+'…');
