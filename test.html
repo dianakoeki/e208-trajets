@@ -696,8 +696,9 @@ async function replan(keep){
     if(soc<res-cap*0.005&&!(p.stop&&p.stop.arrOv!=null)){bad=p.stop?ctx.stops.indexOf(p.stop):Math.max(0,ctx.stops.length-1);def=res-soc}
     if(p.stop)soc=cap*p.stop.to/100});
    if(bad>=0&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
-  busy('Zones loi Montagne…');ctx.mtn=await montagne(PF);
-  lastPts=all;show(trip,PF,all);
+  ctx.mtn=null;lastPts=all;show(trip,PF,all);
+  // loi Montagne calculée après l'affichage, puis ajoutée
+  {const my=ctx;montagne(PF).then(m=>{if(ctx===my&&lastPts===all){ctx.mtn=m;show(trip,PF,all)}}).catch(()=>{})}
   if(S.pause){const sts=ctx.stops.map(x=>x.st).filter(st=>st.amen==null),my=ctx;
    if(sts.length)awaitAm(sts,60000).then(async()=>{const miss=sts.filter(x=>x.amen==null);if(miss.length){miss.forEach(x=>{x.amen=undefined;x.amP=null});await amenities(miss,1)}
     if(ctx===my&&lastPts===all)show(trip,PF,all)})}
