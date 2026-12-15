@@ -520,8 +520,18 @@ function ohOpen(str,when){
   return res===null&&parsed?false:res;
  }catch(e){return null}
 }
+function guessPause(s,when){
+ const t=' '+((s&&(s.name||''))+' '+(s&&(s.ens||''))+' '+(s&&(s.addr||''))).toLowerCase()+' ';
+ const sun=new Date(when).getDay()===0;
+ const R=[[/mcdonald|burger king|\bkfc\b|\bquick\b|buffalo|courtepaille|del arte|flunch|restaurant|brasserie/,'un restaurant',2],
+  [/\baire\b|relais|station[- ]service|totalenergies|\besso\b|\bshell\b|\bavia\b|\bbp\b|\belan\b|dyneff/,'une aire ou une station-service',2],
+  [/h[oô]tel|\bibis\b|campanile|kyriad|b&b|premi[eè]re classe|novotel|mercure/,'un hôtel',1],
+  [/carrefour|leclerc|intermarch|super u|hyper u|syst[eè]me u|auchan|\blidl\b|\baldi\b|casino|g[eé]ant|centre commercial|\bcc\b|retail park|\bcora\b|ikea|decathlon|leroy|castorama|weldom|\bbut\b|conforama|mobalpa/,'un magasin',sun?0:2]];
+ for(const[re,k,sc] of R)if(re.test(t))return{score:sc,guess:true,txt:'probablement '+k+' d\'après le nom de la borne'+(sc===0?', mais sans doute fermé le dimanche':'')+' (vérification OpenStreetMap en cours)'};
+ return{score:-1,guess:true,txt:'non vérifiée (vérification OpenStreetMap en cours)'};
+}
 function pauseInfo(s,when){
- if(!s||s.amen===undefined||s.amen===null)return{score:-1,txt:'non vérifiée (données OpenStreetMap indisponibles)'};
+ if(!s||s.amen===undefined||s.amen===null)return guessPause(s,when);
  if(!s.amen.length)return{score:0,txt:'aucune toilette, aire ni commerce repéré à moins de 250 m'};
  const l=s.amen.map(a=>{const[k,w]=amKind(a.t);const o=a.t.opening_hours?ohOpen(a.t.opening_hours,when):(a.t.amenity==='toilets'||a.t.highway==='services'?true:null);
   const sc=o===false?0:o===true?w:Math.max(1,w-1);const nm=a.t.name||a.t.brand||'';return{sc,o,d:a.d,txt:(nm?nm+' ('+k.toLowerCase()+')':k)+' à '+a.d+' m'+(o===true?', ouvert à ton passage':o===false?', fermé à ton passage':', horaires inconnus')}});
@@ -564,7 +574,7 @@ function bboxOf(P,a,b,pad){let s=90,n=-90,w=180,e=-180;for(let i=a;i<=b;i++){con
 async function corridor(P){
  const ch=[];let a=0;while(a<P.length-1){let b=a;while(b<P.length-1&&P[b].d-P[a].d<25)b++;ch.push([a,b]);a=b}
  const rows=[],seen=new Set();let done=0;
- await pool(ch,6,async([a,b])=>{let r=[];try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true'},8)}catch(e){try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true'},8)}catch(e2){}}
+ await pool(ch,6,async([a,b])=>{let r=[];try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true',puissance_nominale__greater:'39',page_size:'200'},4)}catch(e){try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true',puissance_nominale__greater:'39',page_size:'200'},4)}catch(e2){}}
   for(const x of r){const k=(x.id_pdc_itinerance||'')+'|'+(x.id_station_itinerance||x.nom_station)+'|'+x.consolidated_latitude;if(!seen.has(k)){seen.add(k);rows.push(x)}}
   busy('Bornes le long du trajet : '+(++done)+' zones sur '+ch.length+'…')});
  const samp=[];let last=-9;for(let i=0;i<P.length;i++)if(P[i].d-last>=0.5||i===P.length-1){samp.push(i);last=P[i].d}
@@ -582,7 +592,7 @@ async function statusAll(list){
 }
 // pauses : requêtes OpenStreetMap lancées en arrière-plan, dans l'ordre du trajet, deux à la fois
 function prefetchAm(list){
- const l=list.filter(s=>s.amen===undefined&&!s.amP).sort((a,b)=>a.idx-b.idx),ch=[];for(let i=0;i<l.length;i+=25)ch.push(l.slice(i,i+25));
+ const l=list.filter(s=>s.amen===undefined&&!s.amP).sort((a,b)=>a.idx-b.idx),ch=[];for(let i=0;i<l.length;i+=12)ch.push(l.slice(i,i+12));
  ch.forEach(c=>{let res;const p=new Promise(z=>res=z);c.forEach(s=>{s.amP=p;s._amR=res})});
  let i=0;const run=async w=>{while(i<ch.length){const c=ch[i++];try{await amenities(c,w)}catch(e){}c[0]._amR()}};
  run(0);run(1);
@@ -634,7 +644,7 @@ async function plan(P,fixed){
   const pk=await pickStation(P,a,b);if(!pk)return null;
   busy('État en direct des bornes…');let cands=[pk.best,...pk.alts].slice(0,S.pause?8:6);await Promise.all(cands.map(status));
   cands=cands.filter(c=>!dead(c));
-  if(S.pause){busy('Toilettes et commerces autour des bornes…');await awaitAm(cands,25000);cands.forEach(c=>c.pi=pauseInfo(c,t0+P[c.idx].t*1000+cum*60000))}
+  if(S.pause){busy('Toilettes et commerces autour des bornes…');await awaitAm(cands,3000);cands.forEach(c=>c.pi=pauseInfo(c,t0+P[c.idx].t*1000+cum*60000))}
   const pr=c=>!S.pause||!c.pi?0:c.pi.score>=3?2:c.pi.score>=2?1:0;
   cands.sort((a,b)=>pr(b)-pr(a)||(live(b)?1:0)-(live(a)?1:0));
   for(const c of cands){
@@ -664,7 +674,7 @@ async function plan(P,fixed){
   // plan B 2 : une borne plus tôt sur le trajet (si tu consommes plus que prévu)
   let early=null;{let b1=base;while(b1<got.st.idx&&at(b1)>res+cap*0.40)b1++;let e1=b1;while(e1<got.st.idx&&at(e1+1)>=res+cap*0.12&&P[got.st.idx].d-P[e1+1].d>=12)e1++;
    if(e1>b1+1){busy('Recherche d\'une borne de secours…');const pk=await pickStation(P,b1,e1);if(pk){const l=[pk.best,...pk.alts].filter(x=>x.id!==got.st.id);await Promise.all(l.slice(0,3).map(status));const x=l.slice(0,3).find(y=>!dead(y));if(x)early={st:x,arr:at(x.idx)}}}}
-  if(S.pause&&got.st.pi&&got.st.pi.score===-1)warns.push('Borne '+(stops.length+1)+' ('+got.st.name+') : pause non vérifiée, OpenStreetMap n\'a pas répondu. Relance le calcul plus tard.');
+  if(S.pause&&got.st.pi&&got.st.pi.guess){}
   else if(S.pause&&!(got.st.pi&&got.st.pi.score>=2))warns.push('Borne '+(stops.length+1)+' ('+got.st.name+') : pas de toilettes ni de commerce ouvert repéré à moins de 250 m, et aucune autre borne de ce secteur ne fait mieux.');
   cum+=Math.round(Math.max(0,cap*to/100-got.arrEst)/avgKW(got.st.p)*60*1.1);
   stops.push({st:got.st,to,arrOv:null,alts:got.alts,bNear:nb,bEarly:early});base=got.st.idx;soc=cap*to/100;from=got.st;
@@ -688,6 +698,9 @@ async function replan(keep){
    if(bad>=0&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
   busy('Zones loi Montagne…');ctx.mtn=await montagne(PF);
   lastPts=all;show(trip,PF,all);
+  if(S.pause){const sts=ctx.stops.map(x=>x.st).filter(st=>st.amen==null),my=ctx;
+   if(sts.length)awaitAm(sts,60000).then(async()=>{const miss=sts.filter(x=>x.amen==null);if(miss.length){miss.forEach(x=>{x.amen=undefined;x.amP=null});await amenities(miss,1)}
+    if(ctx===my&&lastPts===all)show(trip,PF,all)})}
  }catch(e){alert2(e.message)}finally{busy()}
 }
 let lastPts=[];
