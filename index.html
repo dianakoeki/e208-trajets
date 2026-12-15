@@ -74,6 +74,7 @@ a{color:var(--blue)}
 <nav>
 <button data-t="trajet" class="on">Trajet</button>
 <button data-t="bornes">Bornes</button>
+<button data-t="applis">Applis</button>
 <button data-t="conso">Conso</button>
 <button data-t="reglages">Réglages</button>
 </nav>
@@ -119,6 +120,7 @@ a{color:var(--blue)}
 <div id="lst"></div>
 </div>
 
+<div class="pane" id="p-applis"><div id="appsBox"><p class="note">Calcule d'abord un trajet : la liste des applis à installer apparaîtra ici.</p></div></div>
 <div class="pane" id="p-conso">
 <p class="note" style="margin-top:0">Estimation de consommation (kWh/100 km) et d'autonomie de ta e-208, selon la température extérieure, avec tes réglages de chauffage et clim.</p>
 <div class="row">
@@ -222,11 +224,17 @@ function kwh(km,sec,T,hp,mode){
  return km*(lerp(SPD,v)*PHASE1*coldF(T)+massPer100(v))/100+hvacKW(T,hp,mode)*h;
 }
 const per100=(v,T,hp,mode)=>kwh(100,100/v*3600,T,hp,mode);
-/* Relief : altitudes Copernicus DEM (90 m) via Open-Meteo, un point par km */
+/* Relief : altitudes IGN (RGE ALTI, Géoplateforme), un point par km ; Open-Meteo (Copernicus 90 m) en secours */
+const IGNALT='https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json';
+// exécute fn sur chaque élément, n à la fois
+async function pool(items,n,fn){let i=0;await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{while(i<items.length){const k=i++;await fn(items[k],k)}}))}
 const ELE='https://api.open-meteo.com/v1/elevation',eleC=new Map();let eleOff=0;
 const ek=(la,lo)=>la.toFixed(3)+','+lo.toFixed(3);
 async function elevs(list){
- const need=[...new Set(list.map(p=>ek(p[0],p[1])).filter(k=>!eleC.has(k)))];
+ let need=[...new Set(list.map(p=>ek(p[0],p[1])).filter(k=>!eleC.has(k)))];
+ const ch0=[];for(let i=0;i<need.length;i+=1000)ch0.push(need.slice(i,i+1000));
+ await pool(ch0,3,async ch=>{try{const r=await fetch(IGNALT,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lon:ch.map(k=>k.split(',')[1]).join('|'),lat:ch.map(k=>k.split(',')[0]).join('|'),resource:'ign_rge_alti_wld',zonly:'true'})});if(!r.ok)return;const j=await r.json();(j.elevations||[]).forEach((v,n)=>{if(typeof v==='number'&&v>-1000)eleC.set(ch[n],v)})}catch(e){}});
+ need=need.filter(k=>!eleC.has(k));
  for(let i=0;i<need.length;i+=100){const ch=need.slice(i,i+100);
   const u=ELE+'?latitude='+ch.map(k=>k.split(',')[0]).join(',')+'&longitude='+ch.map(k=>k.split(',')[1]).join(',');let r=null;
   if(Date.now()<eleOff)throw new Error('relief');
@@ -324,7 +332,7 @@ async function fetchRows(b,extra,maxPages){
  if(colsOk)p.set('columns',COLS.join(','));
  let url=TAB+'?'+p,rows=[],n=0;
  while(url&&n<(maxPages||6)){
-  let r=await fetch(url);
+  let r=null;for(let t=0;t<4;t++){r=await fetch(url);if(r.status!==503&&r.status!==429&&r.status!==502)break;await new Promise(z=>setTimeout(z,800*2**t))}
   if(!r.ok&&colsOk&&n===0){colsOk=false;p.delete('columns');url=TAB+'?'+p;r=await fetch(url)}
   if(!r.ok)throw new Error('API bornes indisponible ('+r.status+')');
   const j=await r.json();rows.push(...(j.data||[]));url=j.links&&j.links.next;n++;
@@ -362,7 +370,22 @@ function dynTxt(s){
  if(dead(s))return 'hors service (relevé '+age+')';
  return (d.ok>0?'en service':'état non précisé')+', '+d.free+' point'+(d.free>1?'s':'')+' libre'+(d.free>1?'s':'')+' sur '+d.n+' (relevé '+age+')';
 }
-const APPS=[['ionity','IONITY'],['tesla','Tesla'],['fastned','Fastned'],['electra','Electra'],['totalenergies','TotalEnergies'],['total ','TotalEnergies'],['izivia','Izivia'],['allego','Allego'],['power dot','Power Dot'],['powerdot','Power Dot'],['zunder','Zunder'],['atlante','Atlante'],['freshmile','Freshmile'],['leclerc','E.Leclerc'],['lidl','Lidl Plus'],['vianeo','Engie Vianeo'],['bump','Bump'],['electric 55','E55C'],['reveo','Révéo'],['révéo','Révéo'],['ekoya','Ekoya'],['shell','Shell Recharge'],['bp pulse','bp pulse'],['carrefour','Carrefour'],['auchan','Auchan']];
+const APPS=[['evzen','EVzen'],['plug inn','Plug Inn'],['driveco','Driveco'],['eborn','eborn'],['e-born','eborn'],['ionity','IONITY'],['tesla','Tesla'],['fastned','Fastned'],['electra','Electra'],['totalenergies','TotalEnergies'],['total ','TotalEnergies'],['izivia','Izivia'],['allego','Allego'],['power dot','Power Dot'],['powerdot','Power Dot'],['zunder','Zunder'],['atlante','Atlante'],['freshmile','Freshmile'],['leclerc','E.Leclerc'],['lidl','Lidl Plus'],['vianeo','Engie Vianeo'],['bump','Bump'],['electric 55','E55C'],['reveo','Révéo'],['révéo','Révéo'],['ekoya','Ekoya'],['shell','Shell Recharge'],['bp pulse','bp pulse'],['carrefour','Carrefour'],['auchan','Auchan']];
+function drawApps(){
+ const box=$('appsBox');if(!box)return;
+ if(!ctx||!ctx.stops||!ctx.stops.length){box.innerHTML='<p class="note">Calcule d\'abord un trajet : la liste des applis à installer apparaîtra ici.</p>';return}
+ const have=new Set(S.haveApps||[]),m=new Map();
+ const add=(st,role)=>{if(!st)return;const a=appOf(st)||('Appli '+(st.op||st.ens||'de l\'opérateur'));let e=m.get(a);if(!e){e={a,known:!!appOf(st),uses:[]};m.set(a,e)}e.uses.push({role,name:st.name,cb:st.cb})};
+ ctx.stops.forEach((x,i)=>{add(x.st,'Borne '+(i+1));if(x.bNear)add(x.bNear.st,'Plan B (panne) de la borne '+(i+1));if(x.bEarly)add(x.bEarly.st,'Plan B (plus tôt) de la borne '+(i+1))});
+ const l=[...m.values()].sort((x,y)=>(have.has(x.a)?1:0)-(have.has(y.a)?1:0)||(y.uses.some(u=>u.role.startsWith('Borne'))?1:0)-(x.uses.some(u=>u.role.startsWith('Borne'))?1:0));
+ const miss=l.filter(e=>!have.has(e.a)&&e.uses.some(u=>u.role.startsWith('Borne'))).length;
+ box.innerHTML='<p class="note">Les applis des bornes de ton trajet, puis celles des plans B. Coche celles que tu as déjà : c\'est gardé sur ce téléphone. '+(miss?'<b>'+miss+' appli'+(miss>1?'s':'')+' à installer pour tes arrêts prévus.</b>':'<b>Tu as toutes les applis de tes arrêts prévus.</b>')+'</p>'+
+  l.map(e=>'<div class="card" style="margin-top:8px'+(have.has(e.a)?';opacity:.6':'')+'"><label class="chk" style="margin:0"><input type="checkbox" data-app="'+esc(e.a)+'"'+(have.has(e.a)?' checked':'')+'> <b>'+esc(e.a)+'</b>'+(have.has(e.a)?' (déjà installée)':'')+'</label>'+
+   (e.known?'':'<p class="note" style="margin:4px 0 0">Appli déduite du nom de l\'opérateur, à confirmer sur la borne. Une carte ou appli multi-réseaux peut aussi marcher.</p>')+
+   e.uses.map(u=>'<p class="note" style="margin:4px 0 0">'+esc(u.role)+' : '+esc(u.name)+(u.cb?' · carte bancaire acceptée sur place (selon la base IRVE)':'')+'</p>').join('')+'</div>').join('')+
+  '<p class="note" style="margin-top:10px">Avant de partir : crée ton compte dans chaque appli et enregistre ta carte bancaire. Pour Tesla, il faut l\'appli Tesla avec un compte et un moyen de paiement.</p>';
+ box.querySelectorAll('[data-app]').forEach(x=>x.addEventListener('change',()=>{const h=new Set(S.haveApps||[]);x.checked?h.add(x.dataset.app):h.delete(x.dataset.app);S.haveApps=[...h];save();drawApps()}));
+}
 function appOf(s){const t=((s.ens||'')+' '+(s.op||'')+' ').toLowerCase();const a=APPS.find(x=>t.includes(x[0]));return a?a[1]:null}
 function kind(s){return s.ccs&&s.p>=50?'#e3540b':s.ccs?'#d99a00':s.t2?'#1a5fb4':'#7a828c'}
 function popup(s){
@@ -431,8 +454,8 @@ async function montagne(P){
  const idx=[];let last=-1e9;for(let i=0;i<P.length;i++)if(P[i].d-last>=step||i===P.length-1){idx.push(i);last=P[i].d}
  const code=new Array(idx.length).fill(null);let fails=0;
  const rev=async i=>{const r=await fetch(GEO.replace('/search','/reverse')+'?limit=1&lon='+P[i].lon.toFixed(5)+'&lat='+P[i].lat.toFixed(5));if(!r.ok)throw 0;const j=await r.json();const pr=((j.features||[])[0]||{}).properties||{};let c=String(pr.citycode||'');c=c.startsWith('97')?c.slice(0,3):c.slice(0,2);if(!c)c=String(pr.context||'').split(',')[0].trim();return c||null};
- for(let k=0;k<idx.length;k+=5){
-  await Promise.all(idx.slice(k,k+5).map(async(i,n)=>{try{const r=await fetch(GEO.replace('/search','/reverse')+'?limit=1&lon='+P[i].lon.toFixed(5)+'&lat='+P[i].lat.toFixed(5));const j=await r.json();const pr=((j.features||[])[0]||{}).properties||{};
+ for(let k=0;k<idx.length;k+=10){
+  await Promise.all(idx.slice(k,k+10).map(async(i,n)=>{try{const r=await fetch(GEO.replace('/search','/reverse')+'?limit=1&lon='+P[i].lon.toFixed(5)+'&lat='+P[i].lat.toFixed(5));const j=await r.json();const pr=((j.features||[])[0]||{}).properties||{};
    let c=String(pr.citycode||'');c=c.startsWith('97')?c.slice(0,3):c.slice(0,2);if(!c){const x=String(pr.context||'').split(',')[0].trim();c=x}code[k+n]=c||null}catch(e){}}));
  }
  for(let k=0;k<idx.length;k++)if(!code[k]){await new Promise(z=>setTimeout(z,250));try{code[k]=await rev(idx[k])}catch(e){}if(!code[k])fails++}
@@ -461,14 +484,14 @@ function mtnCard(){
 }
 const ctx_d=i=>lastP?lastP[i].d:0;let lastP=null;
 /* Pauses : toilettes, aires et commerces à moins de 250 m des bornes (OpenStreetMap, via Overpass) */
-const OVPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
-async function amenities(list){
+const OVPS=['https://overpass-api.de/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+async function amenities(list,srv){
  const need=list.filter(s=>s.amen===undefined);if(!need.length)return;
  need.forEach(s=>s.amen=null);
  const q='[out:json][timeout:25];('+need.map(s=>{const a='(around:250,'+s.lat.toFixed(5)+','+s.lon.toFixed(5)+')';
   return 'nwr'+a+'[amenity~"^(toilets|fast_food|restaurant|cafe|fuel|cinema)$"];nwr'+a+'[shop~"^(supermarket|convenience|mall)$"];nwr'+a+'[highway~"^(services|rest_area)$"];nwr'+a+'[tourism=hotel];'}).join('')+');out center tags;';
  let j=null;
- for(let k=0;k<3&&!j;k++){try{const r=await fetch(OVPS[k%OVPS.length]+'?data='+encodeURIComponent(q),{to:90000});if(r.ok)j=await r.json();else if(k<2)await new Promise(z=>setTimeout(z,3000))}catch(e){if(k<2)await new Promise(z=>setTimeout(z,3000))}}
+ for(let k=0;k<3&&!j;k++){try{const r=await fetch(OVPS[((srv||0)+k)%OVPS.length],{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q),to:45000});if(r.ok)j=await r.json();else if(k<2)await new Promise(z=>setTimeout(z,3000))}catch(e){if(k<2)await new Promise(z=>setTimeout(z,3000))}}
  if(!j)return;
  try{
   need.forEach(s=>s.amen=[]);
@@ -514,8 +537,18 @@ function ohOpen(str,when){
   return res===null&&parsed?false:res;
  }catch(e){return null}
 }
+function guessPause(s,when){
+ const t=' '+((s&&(s.name||''))+' '+(s&&(s.ens||''))+' '+(s&&(s.addr||''))).toLowerCase()+' ';
+ const sun=new Date(when).getDay()===0;
+ const R=[[/mcdonald|burger king|\bkfc\b|\bquick\b|buffalo|courtepaille|del arte|flunch|restaurant|brasserie/,'un restaurant',2],
+  [/\baire\b|relais|station[- ]service|totalenergies|\besso\b|\bshell\b|\bavia\b|\bbp\b|\belan\b|dyneff/,'une aire ou une station-service',2],
+  [/h[oô]tel|\bibis\b|campanile|kyriad|b&b|premi[eè]re classe|novotel|mercure/,'un hôtel',1],
+  [/carrefour|leclerc|intermarch|super u|hyper u|syst[eè]me u|auchan|\blidl\b|\baldi\b|casino|g[eé]ant|centre commercial|\bcc\b|retail park|\bcora\b|ikea|decathlon|leroy|castorama|weldom|\bbut\b|conforama|mobalpa/,'un magasin',sun?0:2]];
+ for(const[re,k,sc] of R)if(re.test(t))return{score:sc,guess:true,txt:'probablement '+k+' d\'après le nom de la borne'+(sc===0?', mais sans doute fermé le dimanche':'')+' (vérification OpenStreetMap en cours)'};
+ return{score:-1,guess:true,txt:'non vérifiée (vérification OpenStreetMap en cours)'};
+}
 function pauseInfo(s,when){
- if(!s||s.amen===undefined||s.amen===null)return{score:-1,txt:'non vérifiée (données OpenStreetMap indisponibles)'};
+ if(!s||s.amen===undefined||s.amen===null)return guessPause(s,when);
  if(!s.amen.length)return{score:0,txt:'aucune toilette, aire ni commerce repéré à moins de 250 m'};
  const l=s.amen.map(a=>{const[k,w]=amKind(a.t);const o=a.t.opening_hours?ohOpen(a.t.opening_hours,when):(a.t.amenity==='toilets'||a.t.highway==='services'?true:null);
   const sc=o===false?0:o===true?w:Math.max(1,w-1);const nm=a.t.name||a.t.brand||'';return{sc,o,d:a.d,txt:(nm?nm+' ('+k.toLowerCase()+')':k)+' à '+a.d+' m'+(o===true?', ouvert à ton passage':o===false?', fermé à ton passage':', horaires inconnus')}});
@@ -554,7 +587,38 @@ function points(trip,T,hp,mode){
  return P;
 }
 function bboxOf(P,a,b,pad){let s=90,n=-90,w=180,e=-180;for(let i=a;i<=b;i++){const p=P[i];if(p.lat<s)s=p.lat;if(p.lat>n)n=p.lat;if(p.lon<w)w=p.lon;if(p.lon>e)e=p.lon}return{s:s-pad,n:n+pad,w:w-pad*1.4,e:e+pad*1.4}}
+// toutes les bornes rapides CCS à moins de 6 km du trajet, chargées une fois en parallèle
+async function corridor(P){
+ const ch=[];let a=0;while(a<P.length-1){let b=a;while(b<P.length-1&&P[b].d-P[a].d<25)b++;ch.push([a,b]);a=b}
+ const rows=[],seen=new Set();let done=0;const fail=[];
+ await pool(ch,4,async([a,b])=>{let r=[];try{r=await fetchRows(bboxOf(P,a,b,0.06),{prise_type_combo_ccs__exact:'true',puissance_nominale__greater:'39',page_size:'200'},4)}catch(e){fail.push([a,b])}
+  for(const x of r){const k=(x.id_pdc_itinerance||'')+'|'+(x.id_station_itinerance||x.nom_station)+'|'+x.consolidated_latitude;if(!seen.has(k)){seen.add(k);rows.push(x)}}
+  busy('Bornes le long du trajet : '+(++done)+' zones sur '+ch.length+'…')});
+ const samp=[];let last=-9;for(let i=0;i<P.length;i++)if(P[i].d-last>=0.5||i===P.length-1){samp.push(i);last=P[i].d}
+ const out=[];
+ for(const s of group(rows)){if(!s.ccs||s.p<40||!usable(s))continue;let best=1e9,bi=-1;for(const i of samp){const dd=hav([P[i].lat,P[i].lon],[s.lat,s.lon]);if(dd<best){best=dd;bi=i}}if(best<=6){s.idx=bi;s.off=best;out.push(s)}}
+ out.fail=fail;return out;
+}
+// état en direct de toutes ces bornes, par paquets de 40 points de charge
+async function statusAll(list){
+ const by=new Map();list.forEach(s=>{if(s.dyn===undefined){s.dyn=null;(s.pdc||[]).filter(Boolean).forEach(id=>by.set(id,s))}});
+ const ids=[...by.keys()],ch=[];for(let i=0;i<ids.length;i+=40)ch.push(ids.slice(i,i+40));
+ const acc=new Map();
+ await pool(ch,6,async c=>{try{const r=await fetch(DYN+'?page_size=50&id_pdc_itinerance__in='+encodeURIComponent(c.join(',')));if(!r.ok)return;const j=await r.json();for(const x of j.data||[]){const s=by.get(x.id_pdc_itinerance);if(!s)continue;let a=acc.get(s);if(!a){a={n:0,ok:0,hs:0,free:0,last:0};acc.set(s,a)}a.n++;if(x.etat_pdc==='en_service')a.ok++;if(x.etat_pdc==='hors_service')a.hs++;if(x.occupation_pdc==='libre')a.free++;const t=Date.parse(String(x.horodatage||'').replace(' ','T'));if(t>a.last)a.last=t}}catch(e){}});
+ acc.forEach((a,s)=>{s.dyn=a});
+}
+// pauses : requêtes OpenStreetMap lancées en arrière-plan, dans l'ordre du trajet, deux à la fois
+function prefetchAm(list){
+ const l=list.filter(s=>s.amen===undefined&&!s.amP).sort((a,b)=>a.idx-b.idx),ch=[];for(let i=0;i<l.length;i+=12)ch.push(l.slice(i,i+12));
+ ch.forEach(c=>{let res;const p=new Promise(z=>res=z);c.forEach(s=>{s.amP=p;s._amR=res})});
+ let i=0;const run=async w=>{while(i<ch.length){const c=ch[i++];try{await amenities(c,w)}catch(e){}c[0]._amR()}};
+ run(0);run(1);
+}
+async function awaitAm(list,ms){
+ await Promise.race([Promise.all(list.map(s=>s.amP||amenities([s]))),new Promise(z=>setTimeout(z,ms))]);
+}
 async function stationsNear(P,a,b,maxKm){
+ if(ctx&&ctx.corr&&P===ctx.P0&&!ctx.corr.fail.some(([x,y])=>x<=b&&y>=a))return ctx.corr.filter(s=>s.idx>=a&&s.idx<=b&&s.off<=maxKm&&!ctx.excl.has(s.id)&&!rej.has(s.id));
  const samp=[];let last=-9;for(let i=a;i<=b;i++)if(P[i].d-last>=0.5||i===b){samp.push(i);last=P[i].d}
  const rows=await fetchRows(bboxOf(P,a,b,0.03),{prise_type_combo_ccs__exact:'true'},6);
  const out=[];
@@ -597,7 +661,7 @@ async function plan(P,fixed){
   const pk=await pickStation(P,a,b);if(!pk)return null;
   busy('État en direct des bornes…');let cands=[pk.best,...pk.alts].slice(0,S.pause?8:6);await Promise.all(cands.map(status));
   cands=cands.filter(c=>!dead(c));
-  if(S.pause){busy('Toilettes et commerces autour des bornes…');await amenities(cands);cands.forEach(c=>c.pi=pauseInfo(c,t0+P[c.idx].t*1000+cum*60000))}
+  if(S.pause){busy('Toilettes et commerces autour des bornes…');await awaitAm(cands,1000);cands.forEach(c=>c.pi=pauseInfo(c,t0+P[c.idx].t*1000+cum*60000))}
   const pr=c=>!S.pause||!c.pi?0:c.pi.score>=3?2:c.pi.score>=2?1:0;
   cands.sort((a,b)=>pr(b)-pr(a)||(live(b)?1:0)-(live(a)?1:0));
   for(const c of cands){
@@ -627,7 +691,7 @@ async function plan(P,fixed){
   // plan B 2 : une borne plus tôt sur le trajet (si tu consommes plus que prévu)
   let early=null;{let b1=base;while(b1<got.st.idx&&at(b1)>res+cap*0.40)b1++;let e1=b1;while(e1<got.st.idx&&at(e1+1)>=res+cap*0.12&&P[got.st.idx].d-P[e1+1].d>=12)e1++;
    if(e1>b1+1){busy('Recherche d\'une borne de secours…');const pk=await pickStation(P,b1,e1);if(pk){const l=[pk.best,...pk.alts].filter(x=>x.id!==got.st.id);await Promise.all(l.slice(0,3).map(status));const x=l.slice(0,3).find(y=>!dead(y));if(x)early={st:x,arr:at(x.idx)}}}}
-  if(S.pause&&got.st.pi&&got.st.pi.score===-1)warns.push('Borne '+(stops.length+1)+' ('+got.st.name+') : pause non vérifiée, OpenStreetMap n\'a pas répondu. Relance le calcul plus tard.');
+  if(S.pause&&got.st.pi&&got.st.pi.guess){}
   else if(S.pause&&!(got.st.pi&&got.st.pi.score>=2))warns.push('Borne '+(stops.length+1)+' ('+got.st.name+') : pas de toilettes ni de commerce ouvert repéré à moins de 250 m, et aucune autre borne de ce secteur ne fait mieux.');
   cum+=Math.round(Math.max(0,cap*to/100-got.arrEst)/avgKW(got.st.p)*60*1.1);
   stops.push({st:got.st,to,arrOv:null,alts:got.alts,bNear:nb,bEarly:early});base=got.st.idx;soc=cap*to/100;from=got.st;
@@ -648,9 +712,13 @@ async function replan(keep){
    all.slice(1).forEach((p,k)=>{if(bad>=0)return;const i=le[k];soc-=PF[i].e-PF[prev].e;prev=i;
     if(soc<res-cap*0.005&&!(p.stop&&p.stop.arrOv!=null)){bad=p.stop?ctx.stops.indexOf(p.stop):Math.max(0,ctx.stops.length-1);def=res-soc}
     if(p.stop)soc=cap*p.stop.to/100});
-   if(bad>=0&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
-  busy('Zones loi Montagne…');ctx.mtn=await montagne(PF);
-  lastPts=all;show(trip,PF,all);
+   if(bad>=0&&ctx.stops.length&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
+  ctx.mtn=null;lastPts=all;show(trip,PF,all);
+  // loi Montagne calculée après l'affichage, puis ajoutée
+  {const my=ctx;montagne(PF).then(m=>{if(ctx===my&&lastPts===all){ctx.mtn=m;show(trip,PF,all)}}).catch(()=>{})}
+  if(S.pause){const sts=ctx.stops.map(x=>x.st).filter(st=>st.amen==null),my=ctx;
+   if(sts.length)awaitAm(sts,60000).then(async()=>{const miss=sts.filter(x=>x.amen==null);if(miss.length){miss.forEach(x=>{x.amen=undefined;x.amP=null});await amenities(miss,1)}
+    if(ctx===my&&lastPts===all)show(trip,PF,all)})}
  }catch(e){alert2(e.message)}finally{busy()}
 }
 let lastPts=[];
@@ -666,8 +734,11 @@ $('bGo').addEventListener('click',async()=>{
   const trip0=await route(pts);
   let T=parseFloat($('iTemp').value),src='saisie',tr=null;
   if(isNaN(T)){busy('Météo le long du trajet…');try{tr=await temps(points(trip0,15,hp,mode));T=tr.fn;src='prévision'}catch(e){T=8;src='par défaut, météo indisponible'}}
-  const P0=points(trip0,T,hp,mode);busy('Relief du trajet…');await addElev(P0);
+  const P0=points(trip0,T,hp,mode);busy('Relief et bornes le long du trajet…');
   ctx={pts,T,src,tr,hp,mode,trip0,P0,stops:[],excl:new Set(),pw:[]};
+  const[,corr]=await Promise.all([addElev(P0),corridor(P0)]);
+  if(S.pause)prefetchAm(corr);
+  busy('État en direct des bornes…');await statusAll(corr);ctx.corr=corr;
  }catch(e){alert2(e.message);busy();return}
  await replan(0);
 });
@@ -723,6 +794,7 @@ function show(trip,P,all){
  $('bGpx').addEventListener('click',()=>gpx(P,all));
  const R=$('res'),clamp=v=>Math.max(0,Math.min(100,Math.round(+v)));
  R.querySelectorAll('[data-arr]').forEach(x=>x.addEventListener('change',()=>{const k=+x.dataset.arr;ctx.stops[k].arrOv=x.value===''?null:clamp(x.value);busy('Recalcul…');replan(k+1)}));
+ drawApps();
  R.querySelectorAll('[data-to]').forEach(x=>x.addEventListener('change',()=>{const k=+x.dataset.to;ctx.stops[k].to=clamp(x.value)||S.tgt;busy('Recalcul…');replan(k+1)}));
  R.querySelectorAll('[data-see]').forEach(b=>b.addEventListener('click',()=>{const mk=ctx.bm&&ctx.bm.get(b.dataset.see);if(mk){map.setView(mk.getLatLng(),14);mk.openPopup();$('sheet').classList.add('min')}}));
  R.querySelectorAll('[data-use]').forEach(b=>b.addEventListener('click',()=>{const[k0,t]=b.dataset.use.split(':'),k=+k0,s=ctx.stops[k],bk=t==='e'?s.bEarly:s.bNear;if(!bk)return;
