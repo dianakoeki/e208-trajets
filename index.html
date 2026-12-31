@@ -561,7 +561,19 @@ function pauseInfo(s,when){
 const depMs=()=>ctx&&ctx.tr?ctx.tr.dep:($('iWhen').value?Date.parse($('iWhen').value):Date.now());
 const hhmm=t=>new Date(t).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
 /* Itinéraire */
+// le serveur d'itinéraire refuse plus de 10 points par demande : au-delà, on calcule par tronçons mis bout à bout
+const MAXPTS=10;
 async function route(locs){
+ if(locs.length<=MAXPTS)return routePart(locs);
+ const trip={legs:[],summary:{length:0,time:0},warns:[]};
+ for(let a=0;a<locs.length-1;a+=MAXPTS-1){
+  const t=await routePart(locs.slice(a,a+MAXPTS));
+  trip.legs.push(...t.legs);trip.summary.length+=t.summary.length;trip.summary.time+=t.summary.time;
+  t.warns.forEach(w=>{if(!trip.warns.includes(w))trip.warns.push(w)});
+ }
+ return trip;
+}
+async function routePart(locs){
  const co={use_tolls:S.toll?0:0.5};if(S.toll)co.exclude_tolls=true;
  if(S.hw){co.use_highways=0;co.exclude_highways=true}
  const call=async c=>{const req={locations:locs.map(p=>({lat:p.lat,lon:p.lon,type:'break'})),costing:'auto',costing_options:{auto:c},units:'kilometers',language:'fr-FR',directions_type:'maneuvers'};
