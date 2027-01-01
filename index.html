@@ -667,9 +667,9 @@ async function check(from,vias,to,soc,i0,i1){
 }
 async function plan(P,fixed){
  const cap=BAT*S.soh/100,res=cap*S.res/100+(ctx.boost||0),mg=cap*0.03,dest=ctx.pts[ctx.pts.length-1];
- let soc=cap*S.soc/100,base=0,from=ctx.pts[0],cum=0;const stops=[],warns=[];rej=new Set();const t0=depMs();
+ let soc=cap*S.soc/100,base=0,from=ctx.pts[0],cum=0;const stops=[],warns=[];rej=new Set(fixed.map(f=>f.st.id));const t0=depMs();let done=false;
  for(const f of fixed){stops.push(f);base=f.st.idx;soc=cap*f.to/100;from=f.st;cum+=f.mins||25}
- if(cap*S.tgt/100<=res+cap*0.05)return{stops,warns:['« Recharger jusqu\'à » doit être nettement au-dessus du seuil de recharge.']};
+ if(cap*S.tgt/100<=res+cap*0.05)return{stops,done,warns:['« Recharger jusqu\'à » doit être nettement au-dessus du seuil de recharge.']};
  const vias=(b,c)=>{const o=[];for(let j=P[b].leg+1;j<=P[c].leg;j++)if(j<ctx.pts.length-1)o.push(ctx.pts[j]);return o};
  const ok=v=>v.arr>=res&&!(S.toll&&v.toll)&&!(S.hw&&v.hw);
  async function tryWindow(a,b){
@@ -687,14 +687,16 @@ async function plan(P,fixed){
   }
   return null;
  }
- for(let k=0;k<8;k++){
+ // 20 recharges au plus ; après une recharge, la suivante est cherchée plus loin (au moins 10 % de batterie consommés)
+ for(let k=0;k<20;k++){
   const last=P.length-1;const at=i=>soc-(P[i].e-P[base].e);
-  if(at(last)>=res+mg){busy('Vérification de l\'arrivée…');const v=await check(from,vias(base,last),dest,soc,base,last);if(v.arr>=res)break}
+  if(at(last)>=res+mg){busy('Vérification de l\'arrivée…');const v=await check(from,vias(base,last),dest,soc,base,last);if(v.arr>=res){done=true;break}}
+  let first=base;if(stops.length)while(first<last&&P[first].e-P[base].e<cap*0.1)first++;
   let end=base;while(end<last&&at(end+1)>=res+mg)end++;
-  if(end<=base+1){warns.push(stops.length?'Après la borne '+stops.length+', la recharge prévue ne suffit pas pour atteindre une autre borne en gardant '+S.res+' %. Augmente le % de recharge.':'Batterie trop basse pour atteindre une borne en gardant '+S.res+' %. Charge avant de partir.');break}
-  let beg=base;while(beg<end&&at(beg)>res+cap*0.15)beg++;
+  if(end<=first+1){warns.push(stops.length?'Après la borne '+stops.length+', la recharge prévue ne suffit pas pour atteindre une autre borne en gardant '+S.res+' %. Augmente le % de recharge.':'Batterie trop basse pour atteindre une borne en gardant '+S.res+' %. Charge avant de partir.');break}
+  let beg=first;while(beg<end&&at(beg)>res+cap*0.15)beg++;
   let got=await tryWindow(beg,end);
-  if(!got){let b2=base;while(b2<beg&&at(b2)>res+cap*0.35)b2++;if(b2<beg)got=await tryWindow(b2,beg)}
+  if(!got){let b2=first;while(b2<beg&&at(b2)>res+cap*0.35)b2++;if(b2<beg)got=await tryWindow(b2,beg)}
   if(!got){warns.push('Aucune borne rapide atteignable avec '+S.res+' % restants'+(S.toll?' sans passer par un péage':'')+' vers le km '+Math.round(P[end].d)+'. Regarde l\'onglet Bornes.');break}
   if(got.arrEst>res+cap*0.15)warns.push('Pas de borne rapide adaptée juste avant le seuil : arrêt avancé à '+Math.round(got.arrEst/cap*100)+' %.');
   // dernière recharge : seulement ce qu'il faut pour arriver avec le seuil + 8 % de marge
@@ -709,13 +711,14 @@ async function plan(P,fixed){
   if(S.pause&&got.st.pi&&got.st.pi.guess){}
   else if(S.pause&&!(got.st.pi&&got.st.pi.score>=2))warns.push('Borne '+(stops.length+1)+' ('+got.st.name+') : pas de toilettes ni de commerce ouvert repéré à moins de 250 m, et aucune autre borne de ce secteur ne fait mieux.');
   cum+=Math.round(Math.max(0,cap*to/100-got.arrEst)/avgKW(got.st.p)*60*1.1);
-  stops.push({st:got.st,to,arrOv:null,alts:got.alts,bNear:nb,bEarly:early});base=got.st.idx;soc=cap*to/100;from=got.st;
+  stops.push({st:got.st,to,arrOv:null,alts:got.alts,bNear:nb,bEarly:early});rej.add(got.st.id);base=got.st.idx;soc=cap*to/100;from=got.st;
  }
- return{stops,warns};
+ if(!done)warns.push('Plan incomplet : il manque au moins une recharge avant l\'arrivée. Ne pars pas avec ce plan.');
+ return{stops,warns,done};
 }
 async function replan(keep){
  try{
-  const{stops,warns}=await plan(ctx.P0,ctx.stops.slice(0,keep));ctx.stops=stops;ctx.pw=warns;
+  const{stops,warns,done}=await plan(ctx.P0,ctx.stops.slice(0,keep));ctx.stops=stops;ctx.pw=warns;
   let all=ctx.pts.slice(),trip=ctx.trip0;
   if(stops.length){
    all=[];ctx.pts.forEach((p,L)=>{all.push(p);stops.filter(s=>ctx.P0[s.st.idx].leg===L).sort((a,b)=>a.st.idx-b.st.idx).forEach(s=>all.push({lat:s.st.lat,lon:s.st.lon,name:s.st.name,stop:s}))});
@@ -725,9 +728,10 @@ async function replan(keep){
   // contrôle sur le trajet final : si une arrivée passe sous le seuil, on replanifie avec plus de marge
   {const cap=BAT*S.soh/100,res=cap*S.res/100;let soc=cap*S.soc/100,prev=0,bad=-1,def=0;const le=[];PF.forEach((p,i)=>{if(p.legStart)le.push(i)});le.push(PF.length-1);
    all.slice(1).forEach((p,k)=>{if(bad>=0)return;const i=le[k];soc-=PF[i].e-PF[prev].e;prev=i;
+    if(!p.stop&&!done)return; // recharge manquante : ce n'est pas une question de marge
     if(soc<res-cap*0.005&&!(p.stop&&p.stop.arrOv!=null)){bad=p.stop?ctx.stops.indexOf(p.stop):Math.max(0,ctx.stops.length-1);def=res-soc}
     if(p.stop)soc=cap*p.stop.to/100});
-   if(bad>=0&&ctx.stops.length&&(ctx.fix||0)<3){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
+   if(bad>=0&&ctx.stops.length&&(ctx.fix||0)<3&&(ctx.boost||0)+def+cap*0.02<=cap*(S.tgt-S.res)/200){ctx.fix=(ctx.fix||0)+1;ctx.boost=(ctx.boost||0)+def+cap*0.02;ctx.stops=ctx.stops.slice(0,bad);busy('Trajet final plus gourmand que prévu : nouvelle marge…');return await replan(bad)}}
   ctx.mtn=null;lastPts=all;show(trip,PF,all);
   // loi Montagne calculée après l'affichage, puis ajoutée
   {const my=ctx;montagne(PF).then(m=>{if(ctx===my&&lastPts===all){ctx.mtn=m;show(trip,PF,all)}}).catch(()=>{})}
