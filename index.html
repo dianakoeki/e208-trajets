@@ -133,7 +133,7 @@ a{color:var(--blue)}
 <b>Ce qui est mesuré</b>
 <p class="note">Batterie utile 46,3 kWh (fiche technique). Consommations mesurées sur e-208 136 ch (millésime 2022 à 2024) : 12,0 en ville, 14,4 sur route, 17,1 à 110 km/h, 22,1 à 22,2 à 130 km/h (Automobile Propre, Supertests). L'argus : 23,3 kWh/100 km à 130 km/h.</p>
 <b>Ce qui est estimé</b>
-<p class="note">Ta version 2021 (phase 1) consomme un peu plus que la 2022 : je compte +5 %. L'effet du froid suit deux études : à -7 °C, un véhicule électrique perd en moyenne 41 % d'autonomie et le chauffage tire 1,8 à 3,7 kW ; une pompe à chaleur réduit ce besoin d'environ 38 % (Département de l'Énergie américain, 2024). Son avantage fond vers -10 °C (Humphries et Loiselle-Lapointe, WEVJ 2026). À 35 °C, la clim tire environ 0,5 à 1 kW. Le relief n'est pas pris en compte. Compte une marge de 15 %.</p>
+<p class="note">Ta version 2021 (phase 1) consomme un peu plus que la 2022 : je compte +5 %. L'effet du froid suit deux études : à -7 °C, un véhicule électrique perd en moyenne 41 % d'autonomie et le chauffage tire 1,8 à 3,7 kW ; une pompe à chaleur réduit ce besoin d'environ 38 % (Département de l'Énergie américain, 2024). Son avantage fond vers -10 °C (Humphries et Loiselle-Lapointe, WEVJ 2026). À 35 °C, la clim tire environ 0,5 à 1 kW. Ce tableau ne compte ni le relief, ni le vent, ni la pluie : l'onglet Trajet les ajoute. Vent : SCx de 0,66 m² (fiche Peugeot), vent prévu à 10 m réduit à 60 % à hauteur de voiture (hypothèse), vent de dos compté pour moitié par prudence. Pluie : résistance des pneus de +10 % sur route humide à +50 % sous forte pluie, d'après des mesures de l'université de Gdańsk. Compte une marge de 15 %.</p>
 </div>
 </div>
 
@@ -226,6 +226,19 @@ function kwh(km,sec,T,hp,mode){
  if(km<=0)return 0;sec=capT(km,sec);const h=sec/3600,v=h>0?km/h:50;
  return km*(lerp(SPD,v)*PHASE1*coldF(T)+massPer100(v))/100+hvacKW(T,hp,mode)*h;
 }
+/* Vent et pluie : écart en kWh par km, ajouté à la consommation de base
+   - vent : SCx de la e-208 136 ch 0,66 m² (fiche Peugeot, 0,656 à 0,665) ; prévision à 10 m ramenée à hauteur de voiture × 0,6 (hypothèse) ;
+     un vent de dos ne compte que pour moitié (prudence : la prévision peut se tromper)
+   - pluie (mm/h, neige comprise) : hausse de la résistance au roulement, de +10 % (route humide) à +50 % (forte pluie),
+     ordre de grandeur des mesures de l'université de Gdańsk ; le passage de mm/h à % est une hypothèse */
+const SCX=0.66,WH=0.6,RAIN=[[0,0],[0.1,0.1],[0.5,0.2],[2,0.35],[5,0.5]];
+function windKm(v,cap,w,T){ // v km/h, cap de la route et direction d'où vient le vent en degrés, w km/h à 10 m
+ const a=(w.dir-cap)*Math.PI/180,V=v/3.6,W=w.ws*WH/3.6,x=V+W*Math.cos(a),y=W*Math.sin(a);
+ const dF=0.5*353/(273+T)*SCX*(Math.hypot(x,y)*x-V*V); // newtons
+ return (dF>0?dF:dF/2)*1000/3.6e6/0.9;
+}
+const rainKm=mm=>lerp(RAIN,mm)*0.009*mass()*9.81*1000/3.6e6/0.9;
+const bear=(a,b)=>Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0])*180/Math.PI;
 const per100=(v,T,hp,mode)=>kwh(100,100/v*3600,T,hp,mode);
 /* Relief : altitudes IGN (RGE ALTI, Géoplateforme), un point par km ; Open-Meteo (Copernicus 90 m) en secours */
 const IGNALT='https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json';
@@ -440,12 +453,16 @@ async function temps(P){
  const w=$('iWhen').value,dep=w?Date.parse(w):Date.now(),tot=P[P.length-1].d,n=Math.min(15,Math.max(2,Math.ceil(tot/50)+1));
  const idx=[];for(let k=0;k<n;k++){const tg=tot*k/(n-1);let i=idx.length?idx[idx.length-1]:0;while(i<P.length-1&&P[i].d<tg)i++;idx.push(i)}
  const sp=idx.map(i=>({lat:P[i].lat,lon:P[i].lon,at:dep+(P[i].t+P[i].d/150*1500)*1000})); // + environ 25 min de charge par 150 km
- const r=await fetch(MET+'?latitude='+sp.map(p=>p.lat.toFixed(4)).join(',')+'&longitude='+sp.map(p=>p.lon.toFixed(4)).join(',')+'&hourly=temperature_2m&timezone=GMT&timeformat=unixtime&forecast_days=16');
+ const r=await fetch(MET+'?latitude='+sp.map(p=>p.lat.toFixed(4)).join(',')+'&longitude='+sp.map(p=>p.lon.toFixed(4)).join(',')+'&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh&timezone=GMT&timeformat=unixtime&forecast_days=16');
  if(!r.ok)throw new Error('météo');let j=await r.json();if(!Array.isArray(j))j=[j];
- const smp=sp.map((p,k)=>{const h=j[k].hourly;let b=0,bd=1e18;h.time.forEach((t,m)=>{const ms=typeof t==='number'?t*1000:(/[zZ]$|[+-]\d\d:?\d\d$/.test(t)?Date.parse(t):Date.parse(t+'Z'));const d=Math.abs(ms-p.at);if(d<bd){bd=d;b=m}});return{...p,T:h.temperature_2m[b]}}).filter(x=>x.T!=null);
+ const smp=sp.map((p,k)=>{const h=j[k].hourly;let b=0,bd=1e18;h.time.forEach((t,m)=>{const ms=typeof t==='number'?t*1000:(/[zZ]$|[+-]\d\d:?\d\d$/.test(t)?Date.parse(t):Date.parse(t+'Z'));const d=Math.abs(ms-p.at);if(d<bd){bd=d;b=m}});
+  // vent et pluie seulement si la prévision couvre bien l'heure de passage ; pluie : la plus forte entre l'heure d'avant et l'heure d'après
+  const ws=(h.wind_speed_10m||[])[b],dir=(h.wind_direction_10m||[])[b],pr=(h.precipitation||[]).slice(Math.max(0,b-1),b+2).filter(x=>x!=null);
+  const w=bd<=5400000&&ws!=null&&dir!=null&&pr.length?{ws,dir,mm:Math.max(...pr)}:null;
+  return{...p,T:h.temperature_2m[b],w}}).filter(x=>x.T!=null);
  if(!smp.length)throw new Error('météo');
- const fn=(la,lo)=>{let b=smp[0],bd=1e9;for(const x of smp){const d=hav([la,lo],[x.lat,x.lon]);if(d<bd){bd=d;b=x}}return b.T};
- return{fn,min:Math.min(...smp.map(x=>x.T)),max:Math.max(...smp.map(x=>x.T)),dep};
+ const near=(la,lo)=>{let b=smp[0],bd=1e9;for(const x of smp){const d=hav([la,lo],[x.lat,x.lon]);if(d<bd){bd=d;b=x}}return b};
+ return{fn:(la,lo)=>near(la,lo).T,wx:smp.every(x=>x.w)?(la,lo)=>near(la,lo).w:null,min:Math.min(...smp.map(x=>x.T)),max:Math.max(...smp.map(x=>x.T)),dep};
 }
 /* Loi Montagne : 34 départements (liste 2025-2026), communes fixées par chaque préfet */
 const MTN={'01':'Ain','03':'Allier','04':'Alpes-de-Haute-Provence','05':'Hautes-Alpes','06':'Alpes-Maritimes','07':'Ardèche','09':'Ariège','11':'Aude','12':'Aveyron','15':'Cantal','25':'Doubs','26':'Drôme','31':'Haute-Garonne','38':'Isère','39':'Jura','42':'Loire','43':'Haute-Loire','48':'Lozère','57':'Moselle','63':'Puy-de-Dôme','64':'Pyrénées-Atlantiques','65':'Hautes-Pyrénées','66':'Pyrénées-Orientales','67':'Bas-Rhin','68':'Haut-Rhin','69':'Rhône','70':'Haute-Saône','73':'Savoie','74':'Haute-Savoie','81':'Tarn','83':'Var','84':'Vaucluse','88':'Vosges','90':'Territoire de Belfort'};
@@ -588,18 +605,24 @@ async function routePart(locs){
  j.trip.warns=w;return j.trip;
 }
 function roadKm(trip){let toll=0,hw=0;trip.legs.forEach(l=>(l.maneuvers||[]).forEach(m=>{if(m.toll)toll+=m.length;if(m.highway)hw+=m.length}));return{toll,hw}}
-function points(trip,T,hp,mode){
- const P=[];let d=0,e=0,t=0;
+function points(trip,T,hp,mode,wx){
+ const P=[];let d=0,e=0,t=0;const X={windE:0,rainE:0,head:0,tail:0,rain:0,wmax:0};let w=null,wd=1e9;
  trip.legs.forEach((leg,L)=>{
   const sh=dec(leg.shape);const seg=new Array(sh.length).fill(null);
   for(const m of leg.maneuvers||[]){
    const a=m.begin_shape_index,b=m.end_shape_index;let len=0;for(let i=a;i<b;i++)len+=hav(sh[i],sh[i+1]);
-   const E=kwh(m.length,m.time,typeof T==='function'?T(sh[a][0],sh[a][1]):T,hp,mode);
-   for(let i=a;i<b;i++){const l=hav(sh[i],sh[i+1]);seg[i]={km:l,e:len>0?E*l/len:0,s:len>0?capT(m.length,m.time)*l/len:0}}
+   const Tm=typeof T==='function'?T(sh[a][0],sh[a][1]):T,E=kwh(m.length,m.time,Tm,hp,mode),sec=capT(m.length,m.time),v=sec>0?m.length/sec*3600:0;
+   for(let i=a;i<b;i++){const l=hav(sh[i],sh[i+1]);let x=0;
+    if(wx&&l>0&&len>0){
+     wd+=l;if(wd>1){w=wx(sh[i][0],sh[i][1]);wd=0} // météo du point de prévision le plus proche, relue à chaque km
+     const km=m.length*l/len,cap=bear(sh[i],sh[i+1]),we=windKm(v,cap,w,Tm)*km,re=rainKm(w.mm)*km,hd=w.ws*Math.cos((w.dir-cap)*Math.PI/180);
+     x=we+re;X.windE+=we;X.rainE+=re;if(hd>=10)X.head+=km;if(hd<=-10)X.tail+=km;if(w.mm>=0.1)X.rain+=km;X.wmax=Math.max(X.wmax,w.ws);
+    }
+    seg[i]={km:l,e:len>0?E*l/len+x:0,s:len>0?sec*l/len:0}}
   }
   sh.forEach((p,i)=>{if(L>0&&i===0){P[P.length-1].legStart=L;const s0=seg[0];if(s0){d+=s0.km;e+=s0.e;t+=s0.s}return}P.push({lat:p[0],lon:p[1],d,e,t,leg:L});const s=seg[i];if(s){d+=s.km;e+=s.e;t+=s.s}});
  });
- return P;
+ P.wx=wx?X:null;return P;
 }
 function bboxOf(P,a,b,pad){let s=90,n=-90,w=180,e=-180;for(let i=a;i<=b;i++){const p=P[i];if(p.lat<s)s=p.lat;if(p.lat>n)n=p.lat;if(p.lon<w)w=p.lon;if(p.lon>e)e=p.lon}return{s:s-pad,n:n+pad,w:w-pad*1.4,e:e+pad*1.4}}
 // toutes les bornes rapides CCS à moins de 6 km du trajet, chargées une fois en parallèle
@@ -660,7 +683,7 @@ let rej=new Set();
 async function check(from,vias,to,soc,i0,i1){
  const trip=await route([from,...vias,to]);let toll=false,hw=false;
  trip.legs.forEach(l=>(l.maneuvers||[]).forEach(m=>{if(m.toll)toll=true;if(m.highway)hw=true}));
- const P=points(trip,ctx.T,ctx.hp,ctx.mode);
+ const P=points(trip,ctx.T,ctx.hp,ctx.mode,ctx.wx);
  let E=P[P.length-1].e;
  if(S.elev&&i1!=null){const P0=ctx.P0;E+=Math.max(0,(P0[i1].ee||0)-(P0[i0].ee||0))}
  return{arr:soc-E,toll,hw};
@@ -724,7 +747,7 @@ async function replan(keep){
    all=[];ctx.pts.forEach((p,L)=>{all.push(p);stops.filter(s=>ctx.P0[s.st.idx].leg===L).sort((a,b)=>a.st.idx-b.st.idx).forEach(s=>all.push({lat:s.st.lat,lon:s.st.lon,name:s.st.name,stop:s}))});
    busy('Itinéraire final avec les recharges…');trip=await route(all);
   }
-  const PF=points(trip,ctx.T,ctx.hp,ctx.mode);busy('Relief du trajet…');await addElev(PF);
+  const PF=points(trip,ctx.T,ctx.hp,ctx.mode,ctx.wx);busy('Relief du trajet…');await addElev(PF);
   // contrôle sur le trajet final : si une arrivée passe sous le seuil, on replanifie avec plus de marge
   {const cap=BAT*S.soh/100,res=cap*S.res/100;let soc=cap*S.soc/100,prev=0,bad=-1,def=0;const le=[];PF.forEach((p,i)=>{if(p.legStart)le.push(i)});le.push(PF.length-1);
    all.slice(1).forEach((p,k)=>{if(bad>=0)return;const i=le[k];soc-=PF[i].e-PF[prev].e;prev=i;
@@ -751,10 +774,10 @@ $('bGo').addEventListener('click',async()=>{
   const hp=S.hp==='1',mode=S.hvac;
   busy('Calcul de l\'itinéraire…');
   const trip0=await route(pts);
-  let T=parseFloat($('iTemp').value),src='saisie',tr=null;
-  if(isNaN(T)){busy('Météo le long du trajet…');try{tr=await temps(points(trip0,15,hp,mode));T=tr.fn;src='prévision'}catch(e){T=8;src='par défaut, météo indisponible'}}
-  const P0=points(trip0,T,hp,mode);busy('Relief et bornes le long du trajet…');
-  ctx={pts,T,src,tr,hp,mode,trip0,P0,stops:[],excl:new Set(),pw:[]};
+  let T=parseFloat($('iTemp').value),src='saisie',tr=null,wx=null;
+  busy('Météo le long du trajet…');try{const q=await temps(points(trip0,15,hp,mode));wx=q.wx;if(isNaN(T)){tr=q;T=q.fn;src='prévision'}}catch(e){if(isNaN(T)){T=8;src='par défaut, météo indisponible'}}
+  const P0=points(trip0,T,hp,mode,wx);busy('Relief et bornes le long du trajet…');
+  ctx={pts,T,src,tr,wx,hp,mode,trip0,P0,stops:[],excl:new Set(),pw:[]};
   const[,corr]=await Promise.all([addElev(P0),corridor(P0)]);
   if(S.pause)prefetchAm(corr);
   busy('État en direct des bornes…');await statusAll(corr);ctx.corr=corr;
@@ -786,10 +809,13 @@ function show(trip,P,all){
   if(p.stop){const s=p.stop,arr=s.arrOv!=null?cap*s.arrOv/100:soc,to=cap*s.to/100;s.when=depMs()+P[i].t*1000+chg*60000;s.mins=Math.max(0,Math.round((to-arr)/avgKW(s.st.p)*60*1.1));chg+=s.mins;steps.push({n:s.st.name,soc,stop:s});soc=to}
   else steps.push({n:(k===all.length-2?'Arrivée : ':'Étape : ')+p.name,soc})});
  const ePH=E/km*100;
- const ePHhp=S.hp==='?'?(()=>{const Q=points(trip,T,true,mode);return (Q[Q.length-1].e+(P.elevE||0))/km*100})():null;
+ const ePHhp=S.hp==='?'?(()=>{const Q=points(trip,T,true,mode,ctx.wx);return (Q[Q.length-1].e+(P.elevE||0))/km*100})():null;
  let h1='<div class="kpi"><div><b>'+Math.round(km)+' km</b><small>distance</small></div><div><b>'+Math.floor(h)+' h '+String(Math.round(h%1*60)).padStart(2,'0')+'</b><small>conduite'+(chg?' + '+chg+' min de charge':'')+'</small></div><div><b>'+ePH.toFixed(1)+'</b><small>kWh/100 km estimés</small></div></div>';
  h1+='<div class="kpi"><div><b>'+Math.round(rk.toll)+' km</b><small>sur péage</small></div><div><b>'+Math.round(rk.hw)+' km</b><small>sur autoroute</small></div><div><b>'+(S.toll?'Oui':'Non')+' / '+(S.hw?'Oui':'Non')+'</b><small>évite péages / autoroutes</small></div></div>';
  h1+='<p class="'+(S.elev&&P.elevFail?'warn':'note')+'">'+(!S.elev?'Relief non pris en compte (réglage).':P.elevFail?'Relief non pris en compte : service d\'altitude indisponible. Les % sont trop optimistes en montée : relance le calcul dans 2 minutes.':'Relief pris en compte : +'+Math.round(P.up)+' m de montée, -'+Math.round(P.down)+' m de descente ('+(P.elevE>=0?'+':'')+P.elevE.toFixed(1)+' kWh).')+'</p>';
+ {const x=P.wx,sg=v=>(v<0?'-':'+')+Math.abs(v).toFixed(1).replace('.',',')+' kWh';
+  h1+=x?'<p class="note">Vent et pluie pris en compte. Vent jusqu\'à '+Math.round(x.wmax)+' km/h : de face sur '+Math.round(x.head)+' km, de dos sur '+Math.round(x.tail)+' km ('+sg(x.windE)+'). '+(x.rain>=1?'Pluie ou neige sur '+Math.round(x.rain)+' km ('+sg(x.rainE)+') ; la neige est comptée comme de la pluie, alors qu\'elle fait consommer plus.':'Pas de pluie prévue.')+'</p>'
+   :'<p class="warn">Vent et pluie non pris en compte : prévision météo indisponible pour ce trajet. Garde plus de marge.</p>'}
  h1+='<p class="note">'+(ctx.tr?'De '+Math.round(ctx.tr.min)+' à '+Math.round(ctx.tr.max)+' °C le long du trajet (prévision à l\'heure de passage, départ '+new Date(ctx.tr.dep).toLocaleString('fr-FR',{weekday:'short',hour:'2-digit',minute:'2-digit'})+')':typeof T==='number'?T.toFixed(0)+' °C ('+src+')':src)+', '+(mode==='off'?'chauffage et clim coupés':mode==='eco'?'chauffage ou clim en mode éco':'chauffage ou clim normal')+', '+(hp?'avec':'sans')+' pompe à chaleur, '+Math.round(onboard())+' kg à bord, vitesse plafonnée à '+S.vmax+' km/h (temps de trajet ajusté). Énergie totale : '+E.toFixed(1)+' kWh.'+(ePHhp?' Avec pompe à chaleur ce serait '+ePHhp.toFixed(1)+' kWh/100 km.':'')+' Marge d\'erreur : 15 % environ.</p>';
  [...(ctx.trip0.warns||[]),...(trip.warns||[])].filter((w,i,a)=>a.indexOf(w)===i).forEach(w=>h1+='<p class="warn">'+esc(w)+'</p>');
  if(!$('iWhen').value)h1+='<p class="warn">Départ calculé pour maintenant. Si tu pars plus tard, renseigne « Départ le » et relance : la météo et les horaires des pauses en dépendent.</p>';
