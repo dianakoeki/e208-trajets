@@ -453,8 +453,9 @@ async function temps(P){
  const w=$('iWhen').value,dep=w?Date.parse(w):Date.now(),tot=P[P.length-1].d,n=Math.min(15,Math.max(2,Math.ceil(tot/50)+1));
  const idx=[];for(let k=0;k<n;k++){const tg=tot*k/(n-1);let i=idx.length?idx[idx.length-1]:0;while(i<P.length-1&&P[i].d<tg)i++;idx.push(i)}
  const sp=idx.map(i=>({lat:P[i].lat,lon:P[i].lon,at:dep+(P[i].t+P[i].d/150*1500)*1000})); // + environ 25 min de charge par 150 km
- const r=await fetch(MET+'?latitude='+sp.map(p=>p.lat.toFixed(4)).join(',')+'&longitude='+sp.map(p=>p.lon.toFixed(4)).join(',')+'&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh&timezone=GMT&timeformat=unixtime&forecast_days=16');
- if(!r.ok)throw new Error('météo');let j=await r.json();if(!Array.isArray(j))j=[j];
+ const u=MET+'?latitude='+sp.map(p=>p.lat.toFixed(4)).join(',')+'&longitude='+sp.map(p=>p.lon.toFixed(4)).join(',')+'&hourly=temperature_2m,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=kmh&timezone=GMT&timeformat=unixtime&forecast_days=16';
+ let r=null;for(let k=0;k<3;k++){if(k)await new Promise(z=>setTimeout(z,2000));try{r=await fetch(u,{to:10000})}catch(e){r=null}if(r&&r.ok)break} // le service refuse parfois une demande : deux nouveaux essais
+ if(!r||!r.ok)throw new Error('météo');let j=await r.json();if(!Array.isArray(j))j=[j];
  const smp=sp.map((p,k)=>{const h=j[k].hourly;let b=0,bd=1e18;h.time.forEach((t,m)=>{const ms=typeof t==='number'?t*1000:(/[zZ]$|[+-]\d\d:?\d\d$/.test(t)?Date.parse(t):Date.parse(t+'Z'));const d=Math.abs(ms-p.at);if(d<bd){bd=d;b=m}});
   // vent et pluie seulement si la prévision couvre bien l'heure de passage ; pluie : la plus forte entre l'heure d'avant et l'heure d'après
   const ws=(h.wind_speed_10m||[])[b],dir=(h.wind_direction_10m||[])[b],pr=(h.precipitation||[]).slice(Math.max(0,b-1),b+2).filter(x=>x!=null);
